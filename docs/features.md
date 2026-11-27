@@ -56,6 +56,16 @@ Link `person.*`, `device_tracker.*`, `binary_sensor.*`, or `input_boolean.*` ent
 
 Per room, optional. Occupancy sensors (motion, presence) always help the thermal model learn how much heat people and devices add. With "Eco when the room is empty" turned on, they also control the room: once every occupancy sensor has reported the room empty for the delay (default 15 minutes), the room drops to its eco temperature, and it returns to its schedule as soon as someone is detected again. An empty room never gets a higher target than its schedule, and "off" stays off. An empty room is kept at eco and only heats to comfort once someone is in it, so a slow heating system may need an eco temperature close to comfort. An unavailable or missing sensor counts as occupied, and after a Home Assistant restart the delay starts over.
 
+### Schedule suggestions
+
+A room with occupancy sensors and a schedule compares the two: the room page lists what the last 8 weeks of occupancy suggest changing in each schedule. A block that ends long after everybody left ("end at 21:30 instead of 22:00"), one that starts before anybody arrives, a regular pause of more than an hour in the middle, a block nobody uses, and the other way round: a room that is regularly used after its block is over or before it starts.
+
+- A suggestion needs at least 10 days. Weekdays with the same blocks are counted together, a room with several schedules counts each day for the schedule that was in force.
+- Heated time is proposed for removal when the room was in use on fewer than 2 days out of 10, unheated time is proposed as heated when it was in use on at least 8 out of 10. Changes under 30 minutes are left alone.
+- Presence is read in quarters of an hour: a quarter counts when the sensors were on for at least half of it, and only together with a neighbouring one. A pet crossing the room or a quick walk through does not make the room "in use". Pauses of up to an hour between two uses count as used.
+- Days with nobody home or on vacation are left out: the schedule did not apply.
+- Admins apply a suggestion with one click (schedule helpers created in the UI; added time takes the temperature of the block it extends, a new block the comfort temperature) or dismiss it, which hides it for four weeks. A schedule shared with other rooms changes for them as well.
+
 ### Vacation
 
 Global setback temperature with end date for all rooms.

@@ -152,6 +152,7 @@ from .utils.schedule_utils import (
     away_target_temps,
     band_in_force,
     cap_to_eco,
+    get_active_schedule_entity,
     override_until_for_room,
     price_shifted,
     resolve_schedule_index,
@@ -621,6 +622,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             # Signed like the heat side; a cool-only room moves its cool side the other way
                             "price_shift": (rs.get("price_shift_heat") or -(rs.get("price_shift_cool") or 0.0)) or "",
                             "co2": rs.get("co2"),
+                            "schedule": get_active_schedule_entity(self.hass, rooms.get(area_id, {})) or "",
                             **self._model_inputs.get(area_id, {}),
                         },
                     )

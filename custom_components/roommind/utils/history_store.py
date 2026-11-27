@@ -44,6 +44,8 @@ DETAIL_FIELDS = [
     "room_temp_min",
     # Room air CO2 in ppm (#267)
     "co2",
+    # Schedule in force (entity id), so the schedule suggestions can tell a room's schedules apart
+    "schedule",
     # What the model learned from (analytics backtest): signed delivered power share
     # (+ heating, - cooling), sun behind the covers, residual heat share, occupancy
     *MODEL_INPUT_FIELDS,
@@ -139,6 +141,7 @@ class HistoryStore:
                     "price_level": data.get("price_level", ""),
                     "price_shift": data.get("price_shift", ""),
                     "co2": data.get("co2", ""),
+                    "schedule": data.get("schedule", ""),
                     **{field: data.get(field, "") for field in MODEL_INPUT_FIELDS},
                     **{key: int(mode == run and previous != run) for run, key in START_FIELDS.items()},
                 }
@@ -267,6 +270,7 @@ class HistoryStore:
                 "device_setpoint": bucket[0].get("device_setpoint", ""),
                 "target_reason": bucket[0].get("target_reason", ""),
                 "price_level": bucket[0].get("price_level", ""),
+                "schedule": bucket[0].get("schedule", ""),
             }
             for field in (
                 "room_temp",

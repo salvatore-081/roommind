@@ -2,6 +2,7 @@
  * Schedule suggestions from the occupancy history (backend `services/schedule_advisor.py`):
  * what the panel shows and how a suggestion changes a week. Pure functions only.
  */
+import type { HomeAssistant } from "../types";
 import { WEEKDAYS, parseTime, type ScheduleBlock, type Week, type Weekday } from "./schedule-week";
 
 export type SuggestionKind =
@@ -26,12 +27,23 @@ export interface ScheduleSuggestion {
   minutes_per_week: number;
 }
 
+export interface RoomSuggestions {
+  area_id: string;
+  suggestions: ScheduleSuggestion[];
+}
+
+/** Open suggestions by schedule entity id, one entry per room whose occupancy suggests a change. */
 export interface ScheduleSuggestions {
-  /** False without occupancy sensors or schedules. */
-  available: boolean;
   lookback_days: number;
   min_days: number;
-  schedules: { entity_id: string; suggestions: ScheduleSuggestion[] }[];
+  schedules: Record<string, RoomSuggestions[]>;
+}
+
+/** A stretch of a day a suggestion would change: heat it (`add`) or stop heating it. */
+export interface DayChange {
+  start: number;
+  end: number;
+  add: boolean;
 }
 
 const REMOVING: SuggestionKind[] = ["shorten_end", "shorten_start", "remove_block", "pause"];
@@ -72,6 +84,65 @@ export function applySuggestion(week: Week, suggestion: ScheduleSuggestion): Wee
     if (!days.has(index)) return day;
     return savesHeating(suggestion) ? without(day, from, to) : withHeating(day, from, to);
   });
+}
+
+/**
+ * What the suggestions would still change on one day of the week as it is now: nothing once a
+ * suggestion was applied or the blocks were moved there by hand.
+ */
+export function dayChanges(
+  day: ScheduleBlock[],
+  dayIndex: number,
+  suggestions: ScheduleSuggestion[],
+): DayChange[] {
+  const out: DayChange[] = [];
+  for (const s of suggestions) {
+    if (!s.weekdays.includes(WEEKDAYS[dayIndex])) continue;
+    const from = parseTime(s.from);
+    const to = parseTime(s.to);
+    if (savesHeating(s)) {
+      for (const b of day) {
+        const start = Math.max(b.start, from);
+        const end = Math.min(b.end, to);
+        if (start < end) out.push({ start, end, add: false });
+      }
+    } else {
+      let start = from;
+      for (const b of [...day].sort((x, y) => x.start - y.start)) {
+        if (b.end <= start || b.start >= to) continue;
+        if (b.start > start) out.push({ start, end: b.start, add: true });
+        start = Math.max(start, b.end);
+      }
+      if (start < to) out.push({ start, end: to, add: true });
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+export function weekChanges(week: Week, suggestions: ScheduleSuggestion[]): DayChange[][] {
+  return week.map((day, index) => dayChanges(day, index, suggestions));
+}
+
+/** The week with every suggestion applied on one day only. */
+export function applyToDay(week: Week, dayIndex: number, suggestions: ScheduleSuggestion[]): Week {
+  const weekday = WEEKDAYS[dayIndex];
+  return suggestions
+    .filter((s) => s.weekdays.includes(weekday))
+    .reduce((w, s) => applySuggestion(w, { ...s, weekdays: [weekday] }), week);
+}
+
+/** Open suggestions of all schedules; null from a backend without them. */
+export async function fetchSuggestions(hass: HomeAssistant): Promise<ScheduleSuggestions | null> {
+  try {
+    return await hass.callWS<ScheduleSuggestions>({ type: "roommind/schedule_suggestions/list" });
+  } catch {
+    return null;
+  }
+}
+
+/** How many suggestions a schedule has, over all its rooms. */
+export function suggestionCount(data: ScheduleSuggestions | null, entityId: string): number {
+  return (data?.schedules[entityId] ?? []).reduce((n, room) => n + room.suggestions.length, 0);
 }
 
 /**

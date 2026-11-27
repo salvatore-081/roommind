@@ -1231,5 +1231,12 @@
   "suggestions.add_block": "aggiungere un blocco {from}–{to}",
   "suggestions.evidence": "in uso {used} giorni su {days} a quell'ora",
   "suggestions.effect_less": "{time} di riscaldamento in meno a settimana",
-  "suggestions.effect_more": "{time} di riscaldamento in più a settimana"
+  "suggestions.effect_more": "{time} di riscaldamento in più a settimana",
+  "suggestions.banner_shared": "Le stanze di questa pianificazione ({room}) concordano su {count} modifiche.",
+  "suggestions.banner_shared_one": "Le stanze di questa pianificazione ({room}) concordano su una modifica.",
+  "suggestions.without_sensors": "{rooms} non ha sensori di presenza e riceve comunque la modifica.",
+  "suggestions.room_differs": "{room} è usata in modo diverso dalle altre stanze di questa pianificazione. Con una pianificazione sua:",
+  "suggestions.copy_for": "Crea una copia per {room}",
+  "suggestions.copy_name": "{schedule} ({room})",
+  "suggestions.copied": "{room} ha ora una pianificazione sua"
 }

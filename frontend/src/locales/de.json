@@ -1231,5 +1231,12 @@
   "suggestions.add_block": "Block {from}–{to} hinzufügen",
   "suggestions.evidence": "an {used} von {days} Tagen zu dieser Zeit genutzt",
   "suggestions.effect_less": "{time} weniger Heizzeit pro Woche",
-  "suggestions.effect_more": "{time} mehr Heizzeit pro Woche"
+  "suggestions.effect_more": "{time} mehr Heizzeit pro Woche",
+  "suggestions.banner_shared": "Die Räume dieses Zeitplans ({room}) sind sich bei {count} Änderungen einig.",
+  "suggestions.banner_shared_one": "Die Räume dieses Zeitplans ({room}) sind sich bei einer Änderung einig.",
+  "suggestions.without_sensors": "{rooms} hat keine Belegungssensoren und bekommt die Änderung ebenfalls.",
+  "suggestions.room_differs": "{room} wird anders genutzt als die anderen Räume dieses Zeitplans. Mit einem eigenen Zeitplan:",
+  "suggestions.copy_for": "Kopie für {room} erstellen",
+  "suggestions.copy_name": "{schedule} ({room})",
+  "suggestions.copied": "{room} hat jetzt einen eigenen Zeitplan"
 }

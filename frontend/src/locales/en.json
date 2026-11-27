@@ -1231,5 +1231,12 @@
   "suggestions.add_block": "add a block {from}–{to}",
   "suggestions.evidence": "in use on {used} of {days} days at that time",
   "suggestions.effect_less": "{time} less heated time a week",
-  "suggestions.effect_more": "{time} more heated time a week"
+  "suggestions.effect_more": "{time} more heated time a week",
+  "suggestions.banner_shared": "The rooms on this schedule ({room}) agree on {count} changes.",
+  "suggestions.banner_shared_one": "The rooms on this schedule ({room}) agree on a change.",
+  "suggestions.without_sensors": "{rooms} has no occupancy sensors and gets the change as well.",
+  "suggestions.room_differs": "{room} is used differently from the other rooms on this schedule. With a schedule of its own:",
+  "suggestions.copy_for": "Create a copy for {room}",
+  "suggestions.copy_name": "{schedule} ({room})",
+  "suggestions.copied": "{room} now has its own schedule"
 }

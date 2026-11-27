@@ -170,16 +170,18 @@ describe("dayChanges", () => {
   });
 });
 
-test("suggestionCount adds up the rooms of a schedule", () => {
+test("suggestionCount adds the shared suggestions and those of rooms used differently", () => {
   const one = suggestion("pause", "12:00:00", "14:00:00");
   const data = {
     lookback_days: 56,
     min_days: 10,
     schedules: {
-      "schedule.a": [
-        { area_id: "x", suggestions: [one, one] },
-        { area_id: "y", suggestions: [one] },
-      ],
+      "schedule.a": {
+        rooms: ["x", "y"],
+        without_sensors: [],
+        common: [one],
+        per_room: [{ area_id: "x", suggestions: [one, one] }],
+      },
     },
   };
   expect(suggestionCount(data, "schedule.a")).toBe(3);

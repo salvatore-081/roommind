@@ -56,7 +56,11 @@ from .services.analytics_service import (
     _safe_float,  # noqa: F401 - re-exported for tests
     build_analytics_data,
 )
-from .services.schedule_suggestions import build_schedule_suggestions, dismiss_schedule_suggestions
+from .services.schedule_suggestions import (
+    build_schedule_suggestions,
+    dismiss_schedule_suggestions,
+    give_room_own_schedule,
+)
 from .utils.area_utils import REST_SWITCHED_OFF, ha_floor_order, rooms_with_area, rooms_without_area
 from .utils.device_utils import (
     COIL_DRY_INHERIT,
@@ -1238,7 +1242,7 @@ async def websocket_list_schedule_suggestions(
 ) -> None:
     """Return what the occupancy history of the rooms suggests changing, by schedule."""
     store = hass.data[DOMAIN]["store"]
-    result = await build_schedule_suggestions(hass, store.get_rooms(), _get_coordinator(hass))
+    result = await build_schedule_suggestions(hass, store.get_rooms(), store.get_settings(), _get_coordinator(hass))
     connection.send_result(msg["id"], result)
 
 
@@ -1259,6 +1263,37 @@ async def websocket_dismiss_schedule_suggestions(
     store = hass.data[DOMAIN]["store"]
     hidden = await dismiss_schedule_suggestions(hass, store, _get_coordinator(hass), msg["schedule_entity_id"])
     connection.send_result(msg["id"], {"dismissed": hidden})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "roommind/schedule_suggestions/split",
+        vol.Required("area_id"): str,
+        vol.Required("schedule_entity_id"): str,
+        vol.Required("copy_entity_id"): vol.All(str, vol.Match(r"^schedule\.")),
+    }
+)
+@websocket_api.async_response
+async def websocket_split_schedule(
+    hass: HomeAssistant,
+    connection: ActiveConnection,
+    msg: dict,
+) -> None:
+    """Move a room from a shared schedule to its copy; its occupancy history follows."""
+    store = hass.data[DOMAIN]["store"]
+    try:
+        room = await give_room_own_schedule(store, msg["area_id"], msg["schedule_entity_id"], msg["copy_entity_id"])
+    except KeyError:
+        connection.send_error(msg["id"], "not_found", f"Room '{msg['area_id']}' not found")
+        return
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_format", str(err))
+        return
+    coordinator = _get_coordinator(hass)
+    if coordinator:
+        await coordinator.async_request_refresh()
+    connection.send_result(msg["id"], {"room": room})
 
 
 # ---------------------------------------------------------------------------
@@ -1446,6 +1481,7 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_get_analytics)
     websocket_api.async_register_command(hass, websocket_list_schedule_suggestions)
     websocket_api.async_register_command(hass, websocket_dismiss_schedule_suggestions)
+    websocket_api.async_register_command(hass, websocket_split_schedule)
     websocket_api.async_register_command(hass, websocket_thermal_reset)
     websocket_api.async_register_command(hass, websocket_thermal_reset_all)
     websocket_api.async_register_command(hass, websocket_boost_learning)

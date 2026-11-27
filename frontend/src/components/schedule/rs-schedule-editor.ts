@@ -44,6 +44,7 @@ import {
   parseTime,
 } from "../../utils/schedule-week";
 import {
+  createSchedule,
   deleteSchedule,
   fetchScheduleItem,
   isAdmin,
@@ -61,7 +62,7 @@ import {
   weekChanges,
   weekdaysText,
   type DayChange,
-  type RoomSuggestions,
+  type SharedSuggestions,
   type ScheduleSuggestion,
 } from "../../utils/schedule-suggestions";
 import type { BlockTempChange } from "./rs-block-form";
@@ -152,8 +153,8 @@ export class RsScheduleEditor extends LitElement {
   @state() private _busy = false;
   @state() private _dialogError = "";
 
-  /** What the occupancy history suggests for this schedule, one entry per room. */
-  @state() private _suggestions: RoomSuggestions[] = [];
+  /** What the occupancy history of the rooms suggests for this schedule. */
+  @state() private _suggestions: SharedSuggestions | null = null;
   /** The suggested changes are drawn over the week. */
   @state() private _showSuggestions = false;
 
@@ -683,19 +684,18 @@ export class RsScheduleEditor extends LitElement {
     const entityId = this.entityId;
     const data = await fetchSuggestions(this.hass);
     if (entityId !== this.entityId) return;
-    this._suggestions = data?.schedules[entityId] ?? [];
-    if (!this._suggestions.length) this._showSuggestions = false;
+    this._suggestions = data?.schedules[entityId] ?? null;
+    if (!this._suggestions) this._showSuggestions = false;
   }
 
-  /** The room whose suggestions are shown: the one the editor was opened from, else the first. */
-  private _suggesting(): RoomSuggestions | null {
-    return this._suggestions.find((r) => r.area_id === this.roomId) ?? this._suggestions[0] ?? null;
+  /** What the rooms agree on: these go into the week. */
+  private _common(): ScheduleSuggestion[] {
+    return this._cover ? [] : (this._suggestions?.common ?? []);
   }
 
-  /** Per day, what the suggestions would still change in the week as it is now. */
+  /** Per day, what the shared suggestions would still change in the week as it is now. */
   private _pendingChanges(): DayChange[][] {
-    const room = this._suggesting();
-    return room && !this._cover ? weekChanges(this._week, room.suggestions) : [];
+    return weekChanges(this._week, this._common());
   }
 
   private _payloadJson(): string {
@@ -1047,64 +1047,156 @@ export class RsScheduleEditor extends LitElement {
   }
 
   /**
-   * Banner above the week: the occupancy history suggests changes. "Show" draws them over the
-   * week, where each day is applied on its own; "Dismiss" hides them until there are new ones.
+   * Banners above the week. What the rooms of the schedule agree on: "Show" draws it over the
+   * week, where each day is applied on its own. A room used differently from the others: its
+   * own suggestions and a copy of the schedule for it. "Dismiss" hides all of it until there
+   * is something new.
    */
   private _renderSuggestions(editable: boolean) {
-    const room = this._suggesting();
-    const changes = this._pendingChanges();
-    if (!room || !changes.some((day) => day.length)) return nothing;
+    const data = this._suggestions;
+    if (!data || this._cover) return nothing;
     const l = this.hass.language;
-    const pending = room.suggestions.filter((s) =>
+    const names = (ids: string[]) => ids.map((id) => this._roomName(id)).join(", ");
+    const pending = this._common().filter((s) =>
       weekChanges(this._week, [s]).some((day) => day.length),
     );
-    return html`<div class="notice suggestions" role="status">
-      <ha-icon icon="mdi:lightbulb-on-outline"></ha-icon>
-      <div class="suggestions-body">
-        <span
-          >${localize(pending.length === 1 ? "suggestions.banner_one" : "suggestions.banner", l, {
-            count: pending.length,
-            room: this._roomName(room.area_id),
-          })}</span
-        >
-        ${
-          this._showSuggestions
-            ? html`<ul>
-                  ${pending.map((s) => html`<li>${this._suggestionText(s)}</li>`)}
-                </ul>
-                <div class="suggestions-legend" aria-hidden="true">
-                  <span><i class="remove"></i>${localize("suggestions.legend_remove", l)}</span>
-                  <span><i class="add"></i>${localize("suggestions.legend_add", l)}</span>
-                </div>
-                <span class="suggestions-how"
-                  >${localize(
-                    editable ? "suggestions.how_apply" : "suggestions.how_read_only",
-                    l,
-                  )}</span
-                >`
-            : nothing
-        }
-        <div class="suggestions-actions">
-          <ha-button
-            size="small"
-            appearance=${this._showSuggestions ? "plain" : "accent"}
-            @click=${() => (this._showSuggestions = !this._showSuggestions)}
-            >${localize(this._showSuggestions ? "suggestions.hide" : "suggestions.show", l)}</ha-button
-          >
-          ${
-            editable
-              ? html`<ha-button
-                  size="small"
-                  appearance="plain"
-                  ?disabled=${this._busy}
-                  @click=${this._dismissSuggestions}
-                  >${localize("suggestions.dismiss", l)}</ha-button
-                >`
-              : nothing
-          }
-        </div>
-      </div>
-    </div>`;
+    const others = data.per_room;
+    if (!pending.length && !others.length) return nothing;
+    const shared = data.rooms.length > 1;
+    const withSensors = data.rooms.filter((id) => !data.without_sensors.includes(id));
+    const dismiss = editable
+      ? html`<ha-button
+          size="small"
+          appearance="plain"
+          ?disabled=${this._busy}
+          @click=${this._dismissSuggestions}
+          >${localize("suggestions.dismiss", l)}</ha-button
+        >`
+      : nothing;
+    const common = pending.length
+      ? html`<div class="notice suggestions" role="status">
+          <ha-icon icon="mdi:lightbulb-on-outline"></ha-icon>
+          <div class="suggestions-body">
+            <span
+              >${localize(
+                `suggestions.${shared && withSensors.length > 1 ? "banner_shared" : "banner"}${
+                  pending.length === 1 ? "_one" : ""
+                }` as TranslationKey,
+                l,
+                { count: pending.length, room: names(withSensors) },
+              )}
+              ${
+                data.without_sensors.length
+                  ? localize("suggestions.without_sensors", l, {
+                      rooms: names(data.without_sensors),
+                    })
+                  : nothing
+              }</span
+            >
+            ${
+              this._showSuggestions
+                ? html`<ul>
+                      ${pending.map((s) => html`<li>${this._suggestionText(s)}</li>`)}
+                    </ul>
+                    <div class="suggestions-legend" aria-hidden="true">
+                      <span><i class="remove"></i>${localize("suggestions.legend_remove", l)}</span>
+                      <span><i class="add"></i>${localize("suggestions.legend_add", l)}</span>
+                    </div>
+                    <span class="suggestions-how"
+                      >${localize(
+                        editable ? "suggestions.how_apply" : "suggestions.how_read_only",
+                        l,
+                      )}</span
+                    >`
+                : nothing
+            }
+            <div class="suggestions-actions">
+              <ha-button
+                size="small"
+                appearance=${this._showSuggestions ? "plain" : "accent"}
+                @click=${() => (this._showSuggestions = !this._showSuggestions)}
+                >${localize(
+                  this._showSuggestions ? "suggestions.hide" : "suggestions.show",
+                  l,
+                )}</ha-button
+              >
+              ${dismiss}
+            </div>
+          </div>
+        </div>`
+      : nothing;
+    return html`${common}
+    ${others.map(
+      (room, index) =>
+        html`<div class="notice suggestions" role="status">
+          <ha-icon icon="mdi:call-split"></ha-icon>
+          <div class="suggestions-body">
+            <span
+              >${localize("suggestions.room_differs", l, {
+                room: this._roomName(room.area_id),
+              })}</span
+            >
+            <ul>
+              ${room.suggestions.map((s) => html`<li>${this._suggestionText(s)}</li>`)}
+            </ul>
+            <div class="suggestions-actions">
+              ${
+                editable
+                  ? html`<ha-button
+                      size="small"
+                      appearance="accent"
+                      ?disabled=${this._busy}
+                      @click=${() => this._copyForRoom(room.area_id)}
+                      >${localize("suggestions.copy_for", l, {
+                        room: this._roomName(room.area_id),
+                      })}</ha-button
+                    >`
+                  : nothing
+              }
+              ${!pending.length && index === 0 ? dismiss : nothing}
+            </div>
+          </div>
+        </div>`,
+    )}`;
+  }
+
+  /**
+   * Gives a room its own copy of this schedule and opens it: the room leaves the shared
+   * schedule, the other rooms keep it, and the room's suggestions show on the copy.
+   */
+  private async _copyForRoom(areaId: string) {
+    if (this._busy) return;
+    const l = this.hass.language;
+    const room = this._roomName(areaId);
+    this._busy = true;
+    try {
+      const failed = await this._flush();
+      if (failed) throw new Error(failed);
+      const entityId = await createSchedule(
+        this.hass,
+        localize("suggestions.copy_name", l, { schedule: this._name, room }),
+        this._week,
+      );
+      await this.hass.callWS({
+        type: "roommind/schedule_suggestions/split",
+        area_id: areaId,
+        schedule_entity_id: this.entityId,
+        copy_entity_id: entityId,
+      });
+      this._showSuggestions = true;
+      this._toast(localize("suggestions.copied", l, { room }));
+      this.dispatchEvent(
+        new CustomEvent("open-schedule-editor", {
+          detail: { entityId, areaId, kind: "climate" },
+          bubbles: true,
+          composed: true,
+        }),
+      );
+    } catch {
+      this._toast(localize("suggestions.failed", l));
+    } finally {
+      this._busy = false;
+    }
   }
 
   /** "Mon–Fri: end at 21:30 instead of 22:00 · in use on 1 of 14 days · 2.5 h less a week". */
@@ -1122,13 +1214,11 @@ export class RsScheduleEditor extends LitElement {
   }
 
   private _applySuggestions(day: number) {
-    const room = this._suggesting();
-    if (!room) return;
     this._withUndo(
       localize("suggestions.day_applied", this.hass.language, {
         day: this._dayNames("long")[day],
       }),
-      applyToDay(this._week, day, room.suggestions),
+      applyToDay(this._week, day, this._common()),
       [day],
     );
   }

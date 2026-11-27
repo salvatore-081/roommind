@@ -1231,5 +1231,12 @@
   "suggestions.add_block": "ajouter un bloc {from}–{to}",
   "suggestions.evidence": "utilisée {used} jours sur {days} à cette heure",
   "suggestions.effect_less": "{time} de chauffage en moins par semaine",
-  "suggestions.effect_more": "{time} de chauffage en plus par semaine"
+  "suggestions.effect_more": "{time} de chauffage en plus par semaine",
+  "suggestions.banner_shared": "Les pièces de ce planning ({room}) s'accordent sur {count} modifications.",
+  "suggestions.banner_shared_one": "Les pièces de ce planning ({room}) s'accordent sur une modification.",
+  "suggestions.without_sensors": "{rooms} n'a pas de capteur d'occupation et reçoit aussi la modification.",
+  "suggestions.room_differs": "{room} est utilisée différemment des autres pièces de ce planning. Avec son propre planning :",
+  "suggestions.copy_for": "Créer une copie pour {room}",
+  "suggestions.copy_name": "{schedule} ({room})",
+  "suggestions.copied": "{room} a maintenant son propre planning"
 }

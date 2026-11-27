@@ -15,8 +15,10 @@ import {
   type ScheduleBlock,
   type Week,
 } from "../../utils/schedule-week";
+import type { DayChange } from "../../utils/schedule-suggestions";
 import type { RsMenuItem } from "../shared/rs-menu";
 import "../shared/rs-menu";
+import "../shared/rs-icon-button";
 
 export interface BlockLook {
   /** Text inside a wide block ("Komfort", "21–24°"). */
@@ -67,6 +69,15 @@ export class RsWeekGrid extends LitElement {
   @property({ attribute: false }) public dayShort: string[] = [];
   /** Block whose popover is open (highlighted). */
   @property({ attribute: false }) public selected: { day: number; index: number } | null = null;
+
+  /**
+   * Suggested changes per day, drawn over the track: hatched where heating would stop, dashed
+   * where it would start. A day with changes gets an apply button (`day-action` "apply") in
+   * place of its menu.
+   */
+  @property({ attribute: false }) public changes: DayChange[][] = [];
+  /** Label of the apply button, `{day}` already filled in per day by the caller. */
+  @property({ attribute: false }) public applyLabel: (day: number) => string = () => "";
 
   @state() private _preview: Week | null = null;
   @state() private _announce = "";
@@ -238,6 +249,34 @@ export class RsWeekGrid extends LitElement {
         opacity: 0.9;
       }
 
+      .change {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        box-sizing: border-box;
+        border-radius: var(--rs-radius-sm);
+        pointer-events: none;
+        z-index: 1;
+      }
+
+      .change.remove {
+        border: 2px solid var(--rs-err);
+        background: repeating-linear-gradient(
+          135deg,
+          color-mix(in srgb, var(--rs-err) 55%, transparent) 0 3px,
+          color-mix(in srgb, var(--rs-surface) 70%, transparent) 3px 7px
+        );
+      }
+
+      .change.add {
+        border: 2px dashed var(--rs-ok);
+        background: color-mix(in srgb, var(--rs-ok) 22%, transparent);
+      }
+
+      .apply {
+        color: var(--rs-ok);
+      }
+
       .now {
         position: absolute;
         top: -4px;
@@ -327,19 +366,34 @@ export class RsWeekGrid extends LitElement {
               @pointercancel=${this._onPointerCancel}
             >
               ${blocks.map((b, index) => this._renderBlock(b, day, index))}
+              ${(this.changes[day] ?? []).map(
+                (c) =>
+                  html`<span
+                    class="change ${c.add ? "add" : "remove"}"
+                    style="left:${(c.start / DAY_MINUTES) * 100}%;width:${((c.end - c.start) / DAY_MINUTES) * 100}%"
+                  ></span>`,
+              )}
               ${today && showNow ? html`<span class="now" style="left:${nowPct}%"></span>` : nothing}
             </div>
             ${
-              this.editable
-                ? html`<rs-menu
-                    .items=${menuItems(day)}
-                    .label=${localize("schedule_editor.day_actions", l, {
-                      day: this.dayNames[day],
-                    })}
-                    @menu-select=${(e: CustomEvent<{ value: string }>) =>
-                      this._fire("day-action", { day, action: e.detail.value })}
-                  ></rs-menu>`
-                : html`<span></span>`
+              this.editable && this.changes[day]?.length
+                ? html`<rs-icon-button
+                    class="apply"
+                    size="sm"
+                    icon="mdi:check"
+                    .label=${this.applyLabel(day)}
+                    @click=${() => this._fire("day-action", { day, action: "apply" })}
+                  ></rs-icon-button>`
+                : this.editable
+                  ? html`<rs-menu
+                      .items=${menuItems(day)}
+                      .label=${localize("schedule_editor.day_actions", l, {
+                        day: this.dayNames[day],
+                      })}
+                      @menu-select=${(e: CustomEvent<{ value: string }>) =>
+                        this._fire("day-action", { day, action: e.detail.value })}
+                    ></rs-menu>`
+                  : html`<span></span>`
             }
           `;
         })}

@@ -56,8 +56,7 @@ from .services.analytics_service import (
     _safe_float,  # noqa: F401 - re-exported for tests
     build_analytics_data,
 )
-from .services.schedule_advisor import SUGGESTION_KINDS, WEEKDAYS
-from .services.schedule_suggestions import build_schedule_suggestions, dismissed_after
+from .services.schedule_suggestions import build_schedule_suggestions, dismiss_schedule_suggestions
 from .utils.area_utils import REST_SWITCHED_OFF, ha_floor_order, rooms_with_area, rooms_without_area
 from .utils.device_utils import (
     COIL_DRY_INHERIT,
@@ -1230,58 +1229,36 @@ async def websocket_get_analytics(
 # ---------------------------------------------------------------------------
 
 
-@websocket_api.websocket_command(
-    {
-        vol.Required("type"): "roommind/schedule_suggestions/get",
-        vol.Required("area_id"): str,
-    }
-)
+@websocket_api.websocket_command({vol.Required("type"): "roommind/schedule_suggestions/list"})
 @websocket_api.async_response
-async def websocket_get_schedule_suggestions(
+async def websocket_list_schedule_suggestions(
     hass: HomeAssistant,
     connection: ActiveConnection,
     msg: dict,
 ) -> None:
-    """Return what the occupancy history suggests changing in a room's schedules."""
+    """Return what the occupancy history of the rooms suggests changing, by schedule."""
     store = hass.data[DOMAIN]["store"]
-    room = store.get_room(msg["area_id"])
-    if room is None:
-        connection.send_error(msg["id"], "not_found", f"Room '{msg['area_id']}' not found")
-        return
-    connection.send_result(msg["id"], await build_schedule_suggestions(hass, room, _get_coordinator(hass)))
+    result = await build_schedule_suggestions(hass, store.get_rooms(), _get_coordinator(hass))
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "roommind/schedule_suggestions/dismiss",
-        vol.Required("area_id"): str,
         vol.Required("schedule_entity_id"): str,
-        vol.Required("kind"): vol.In(SUGGESTION_KINDS),
-        vol.Required("weekdays"): [vol.In(WEEKDAYS)],
-        vol.Required("from"): str,
-        vol.Required("to"): str,
     }
 )
 @websocket_api.async_response
-async def websocket_dismiss_schedule_suggestion(
+async def websocket_dismiss_schedule_suggestions(
     hass: HomeAssistant,
     connection: ActiveConnection,
     msg: dict,
 ) -> None:
-    """Hide a suggestion (and the ones overlapping it) for a while."""
+    """Hide the current suggestions of a schedule; new ones show up again."""
     store = hass.data[DOMAIN]["store"]
-    room = store.get_room(msg["area_id"])
-    if room is None:
-        connection.send_error(msg["id"], "not_found", f"Room '{msg['area_id']}' not found")
-        return
-    dismissed = dismissed_after(
-        room.get("dismissed_schedule_suggestions", []),
-        {key: msg[key] for key in ("schedule_entity_id", "kind", "weekdays", "from", "to")},
-        time.time(),
-    )
-    await store.async_update_room(msg["area_id"], {"dismissed_schedule_suggestions": dismissed})
-    connection.send_result(msg["id"], {"success": True})
+    hidden = await dismiss_schedule_suggestions(hass, store, _get_coordinator(hass), msg["schedule_entity_id"])
+    connection.send_result(msg["id"], {"dismissed": hidden})
 
 
 # ---------------------------------------------------------------------------
@@ -1467,8 +1444,8 @@ def async_register_websocket_commands(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_get_settings)
     websocket_api.async_register_command(hass, websocket_save_settings)
     websocket_api.async_register_command(hass, websocket_get_analytics)
-    websocket_api.async_register_command(hass, websocket_get_schedule_suggestions)
-    websocket_api.async_register_command(hass, websocket_dismiss_schedule_suggestion)
+    websocket_api.async_register_command(hass, websocket_list_schedule_suggestions)
+    websocket_api.async_register_command(hass, websocket_dismiss_schedule_suggestions)
     websocket_api.async_register_command(hass, websocket_thermal_reset)
     websocket_api.async_register_command(hass, websocket_thermal_reset_all)
     websocket_api.async_register_command(hass, websocket_boost_learning)

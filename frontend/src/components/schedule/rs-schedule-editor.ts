@@ -1,7 +1,8 @@
 import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { customElement, property, query, state } from "lit/decorators.js";
 import type { ClimateMode, HomeAssistant, RoomConfig } from "../../types";
-import { localize } from "../../utils/localize";
+import { localize, type TranslationKey } from "../../utils/localize";
+import { formatHours } from "../../utils/format";
 import { errorText } from "../../utils/errors";
 import { showToast } from "../../utils/toast";
 import { tokens } from "../../styles/tokens";
@@ -40,6 +41,7 @@ import {
   type BlockPreheat,
   type ScheduleBlock,
   type Week,
+  parseTime,
 } from "../../utils/schedule-week";
 import {
   deleteSchedule,
@@ -52,6 +54,16 @@ import {
   type StorageScheduleItem,
 } from "../../utils/schedule-api";
 import type { BlockLook, RsWeekGrid } from "./rs-week-grid";
+import {
+  applyToDay,
+  fetchSuggestions,
+  savesHeating,
+  weekChanges,
+  weekdaysText,
+  type DayChange,
+  type RoomSuggestions,
+  type ScheduleSuggestion,
+} from "../../utils/schedule-suggestions";
 import type { BlockTempChange } from "./rs-block-form";
 import type { RsMenuItem } from "../shared/rs-menu";
 import "./rs-week-grid";
@@ -100,6 +112,16 @@ interface OpenBlock {
  */
 const BOTH_SIDES = { heat: true, cool: true };
 
+const SUGGESTION_TEXT: Record<ScheduleSuggestion["kind"], TranslationKey> = {
+  shorten_end: "suggestions.shorten_end",
+  shorten_start: "suggestions.shorten_start",
+  remove_block: "suggestions.remove_block",
+  pause: "suggestions.pause",
+  extend_end: "suggestions.extend_end",
+  extend_start: "suggestions.extend_start",
+  add_block: "suggestions.add_block",
+};
+
 @customElement("rs-schedule-editor")
 export class RsScheduleEditor extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
@@ -129,6 +151,11 @@ export class RsScheduleEditor extends LitElement {
   @state() private _conflict = false;
   @state() private _busy = false;
   @state() private _dialogError = "";
+
+  /** What the occupancy history suggests for this schedule, one entry per room. */
+  @state() private _suggestions: RoomSuggestions[] = [];
+  /** The suggested changes are drawn over the week. */
+  @state() private _showSuggestions = false;
 
   @query("rs-week-grid") private _grid?: RsWeekGrid;
 
@@ -186,6 +213,76 @@ export class RsScheduleEditor extends LitElement {
 
       .notice.error ha-icon {
         color: var(--rs-err);
+      }
+
+      .suggestions-body {
+        display: flex;
+        flex-direction: column;
+        gap: var(--rs-space-2);
+        min-width: 0;
+      }
+
+      .suggestions ul {
+        margin: 0;
+        padding-left: var(--rs-space-4);
+      }
+
+      .suggestions-legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--rs-space-1) var(--rs-space-4);
+        font-size: var(--rs-font-sm);
+        color: var(--secondary-text-color);
+      }
+
+      .suggestions-legend span {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--rs-space-2);
+      }
+
+      .suggestions-legend i {
+        width: 18px;
+        height: 12px;
+        box-sizing: border-box;
+        border-radius: 3px;
+      }
+
+      .suggestions-legend .remove,
+      .strip .change.remove {
+        border: 2px solid var(--rs-err);
+        background: repeating-linear-gradient(
+          135deg,
+          color-mix(in srgb, var(--rs-err) 55%, transparent) 0 3px,
+          color-mix(in srgb, var(--rs-surface) 70%, transparent) 3px 7px
+        );
+      }
+
+      .suggestions-legend .add,
+      .strip .change.add {
+        border: 2px dashed var(--rs-ok);
+        background: color-mix(in srgb, var(--rs-ok) 22%, transparent);
+      }
+
+      .suggestions-how {
+        font-size: var(--rs-font-sm);
+        color: var(--secondary-text-color);
+      }
+
+      .suggestions-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--rs-space-2);
+      }
+
+      .day-strip.with-changes {
+        height: 14px;
+        overflow: visible;
+      }
+
+      .strip .change {
+        box-sizing: border-box;
+        border-radius: 3px;
       }
 
       ha-card.head {
@@ -526,7 +623,10 @@ export class RsScheduleEditor extends LitElement {
   protected willUpdate(changed: PropertyValues<this>): void {
     // The panel's poll is newer than what the editor fetched itself.
     if (changed.has("rooms")) this._freshRooms = null;
-    if (changed.has("entityId") && this.entityId) void this._load();
+    if (changed.has("entityId") && this.entityId) {
+      void this._load();
+      void this._loadSuggestions();
+    }
     // A helper created a moment ago may get its state after the registry entry
     else if (this._missing && changed.has("hass") && this.hass.states[this.entityId])
       void this._load();
@@ -577,6 +677,25 @@ export class RsScheduleEditor extends LitElement {
   /** An emptied name field keeps the last saved name, so block changes are still saved. */
   private get _effectiveName(): string {
     return this._name.trim() || this._savedName;
+  }
+
+  private async _loadSuggestions() {
+    const entityId = this.entityId;
+    const data = await fetchSuggestions(this.hass);
+    if (entityId !== this.entityId) return;
+    this._suggestions = data?.schedules[entityId] ?? [];
+    if (!this._suggestions.length) this._showSuggestions = false;
+  }
+
+  /** The room whose suggestions are shown: the one the editor was opened from, else the first. */
+  private _suggesting(): RoomSuggestions | null {
+    return this._suggestions.find((r) => r.area_id === this.roomId) ?? this._suggestions[0] ?? null;
+  }
+
+  /** Per day, what the suggestions would still change in the week as it is now. */
+  private _pendingChanges(): DayChange[][] {
+    const room = this._suggesting();
+    return room && !this._cover ? weekChanges(this._week, room.suggestions) : [];
   }
 
   private _payloadJson(): string {
@@ -863,6 +982,7 @@ export class RsScheduleEditor extends LitElement {
     const editable = this._canEdit;
     return html`
       ${this._renderNotices(users, editable)} ${this._renderHead(users, editable)}
+      ${this._renderSuggestions(editable)}
       ${
         this._mobile
           ? html`${this._renderLegendCard(modeRooms)}
@@ -925,6 +1045,107 @@ export class RsScheduleEditor extends LitElement {
       }
     `;
   }
+
+  /**
+   * Banner above the week: the occupancy history suggests changes. "Show" draws them over the
+   * week, where each day is applied on its own; "Dismiss" hides them until there are new ones.
+   */
+  private _renderSuggestions(editable: boolean) {
+    const room = this._suggesting();
+    const changes = this._pendingChanges();
+    if (!room || !changes.some((day) => day.length)) return nothing;
+    const l = this.hass.language;
+    const pending = room.suggestions.filter((s) =>
+      weekChanges(this._week, [s]).some((day) => day.length),
+    );
+    return html`<div class="notice suggestions" role="status">
+      <ha-icon icon="mdi:lightbulb-on-outline"></ha-icon>
+      <div class="suggestions-body">
+        <span
+          >${localize(pending.length === 1 ? "suggestions.banner_one" : "suggestions.banner", l, {
+            count: pending.length,
+            room: this._roomName(room.area_id),
+          })}</span
+        >
+        ${
+          this._showSuggestions
+            ? html`<ul>
+                  ${pending.map((s) => html`<li>${this._suggestionText(s)}</li>`)}
+                </ul>
+                <div class="suggestions-legend" aria-hidden="true">
+                  <span><i class="remove"></i>${localize("suggestions.legend_remove", l)}</span>
+                  <span><i class="add"></i>${localize("suggestions.legend_add", l)}</span>
+                </div>
+                <span class="suggestions-how"
+                  >${localize(
+                    editable ? "suggestions.how_apply" : "suggestions.how_read_only",
+                    l,
+                  )}</span
+                >`
+            : nothing
+        }
+        <div class="suggestions-actions">
+          <ha-button
+            size="small"
+            appearance=${this._showSuggestions ? "plain" : "accent"}
+            @click=${() => (this._showSuggestions = !this._showSuggestions)}
+            >${localize(this._showSuggestions ? "suggestions.hide" : "suggestions.show", l)}</ha-button
+          >
+          ${
+            editable
+              ? html`<ha-button
+                  size="small"
+                  appearance="plain"
+                  ?disabled=${this._busy}
+                  @click=${this._dismissSuggestions}
+                  >${localize("suggestions.dismiss", l)}</ha-button
+                >`
+              : nothing
+          }
+        </div>
+      </div>
+    </div>`;
+  }
+
+  /** "Mon–Fri: end at 21:30 instead of 22:00 · in use on 1 of 14 days · 2.5 h less a week". */
+  private _suggestionText(s: ScheduleSuggestion): string {
+    const l = this.hass.language;
+    const days = weekdaysText(s.weekdays, l, localize("suggestions.every_day", l));
+    const times = { from: hm(parseTime(s.from)), to: hm(parseTime(s.to)) };
+    return [
+      `${days}: ${localize(SUGGESTION_TEXT[s.kind], l, times)}`,
+      localize("suggestions.evidence", l, { used: Math.round(s.share * s.days), days: s.days }),
+      localize(savesHeating(s) ? "suggestions.effect_less" : "suggestions.effect_more", l, {
+        time: formatHours(Math.abs(s.minutes_per_week) / 60, l),
+      }),
+    ].join(" · ");
+  }
+
+  private _applySuggestions(day: number) {
+    const room = this._suggesting();
+    if (!room) return;
+    this._withUndo(
+      localize("suggestions.day_applied", this.hass.language, {
+        day: this._dayNames("long")[day],
+      }),
+      applyToDay(this._week, day, room.suggestions),
+      [day],
+    );
+  }
+
+  private _dismissSuggestions = async () => {
+    const l = this.hass.language;
+    try {
+      await this.hass.callWS({
+        type: "roommind/schedule_suggestions/dismiss",
+        schedule_entity_id: this.entityId,
+      });
+      this._toast(localize("suggestions.dismissed", l));
+    } catch {
+      this._toast(localize("suggestions.failed", l));
+    }
+    await this._loadSuggestions();
+  };
 
   /** One helper for room temperature in some rooms and for covers in others. */
   private _renderMixedNotice() {
@@ -1037,6 +1258,9 @@ export class RsScheduleEditor extends LitElement {
           .dayNames=${this._dayNames("long")}
           .dayShort=${this._dayNames("short")}
           .selected=${this._open}
+          .changes=${this._showSuggestions ? this._pendingChanges() : []}
+          .applyLabel=${(day: number) =>
+            localize("suggestions.apply_day", l, { day: this._dayNames("long")[day] })}
           @week-change=${this._onGridChange}
           @block-open=${this._onBlockOpen}
           @block-delete=${(e: CustomEvent<{ day: number; index: number }>) =>
@@ -1142,6 +1366,7 @@ export class RsScheduleEditor extends LitElement {
     const names = this._dayNames("long");
     const blocks = this._week[day];
     const today = day === this._now.day;
+    const changes = this._showSuggestions ? (this._pendingChanges()[day] ?? []) : [];
     const items: RsMenuItem[] = [
       { value: "add", label: localize("schedule_editor.add_block", l), icon: "mdi:plus" },
       {
@@ -1176,9 +1401,37 @@ export class RsScheduleEditor extends LitElement {
             ></rs-menu>`
           : nothing
       }
-      <div class="strip day-strip" aria-hidden="true">
+      <div class="strip day-strip ${changes.length ? "with-changes" : ""}" aria-hidden="true">
         ${this._stripBlocks(blocks, today ? this._now.minute : -1, (b) => look(b, day))}
+        ${changes.map(
+          (c) =>
+            html`<i
+              class="change ${c.add ? "add" : "remove"}"
+              style="left:${(c.start / 1440) * 100}%;width:${((c.end - c.start) / 1440) * 100}%"
+            ></i>`,
+        )}
       </div>
+      ${
+        changes.length
+          ? html`<rs-list-row
+              ?clickable=${editable}
+              wrap
+              plain-icon
+              variant="primary"
+              icon="mdi:lightbulb-on-outline"
+              .heading=${changes
+                .map((c) =>
+                  localize(c.add ? "suggestions.change_add" : "suggestions.change_remove", l, {
+                    from: hm(c.start),
+                    to: hm(c.end),
+                  }),
+                )
+                .join(", ")}
+              .secondary=${editable ? localize("suggestions.apply_day", l, { day: names[day] }) : ""}
+              @row-click=${() => this._applySuggestions(day)}
+            ></rs-list-row>`
+          : nothing
+      }
       ${
         blocks.length === 0
           ? html`<div class="empty-day">${localize("schedule_editor.empty_day", l)}</div>`
@@ -1549,7 +1802,8 @@ export class RsScheduleEditor extends LitElement {
   private _onDayAction(day: number, action: string) {
     const l = this.hass.language;
     const names = this._dayNames("long");
-    if (action === "add") this._addBlock(day);
+    if (action === "apply") this._applySuggestions(day);
+    else if (action === "add") this._addBlock(day);
     else if (action === "copy") {
       this._dialog = { kind: "copy", day, targets: [] };
     } else if (action === "clear") {

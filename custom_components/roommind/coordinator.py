@@ -146,7 +146,7 @@ from .utils.device_utils import (
     room_contributes_to_group,
 )
 from .utils.history_store import HistoryStore
-from .utils.presence_utils import PRESENCE_AWAY, PRESENCE_HOME, is_room_vacant, presence_state
+from .utils.presence_utils import PRESENCE_AWAY, PRESENCE_HOME, is_room_vacant, presence_state, room_occupied
 from .utils.price_utils import PriceSignal
 from .utils.schedule_utils import (
     away_target_temps,
@@ -314,6 +314,11 @@ def _orchestrated_training_power(heat_source_plan: HeatSourcePlan) -> float:
     """
     active = [c.power_fraction for c in heat_source_plan.commands if c.active]
     return sum(active) / len(active) if active else 0.0
+
+
+def _occupied_field(occupied: bool | None) -> int | str:
+    """History value of the occupancy sensors: 1, 0, or empty when they say nothing."""
+    return "" if occupied is None else int(occupied)
 
 
 class RoomMindCoordinator(DataUpdateCoordinator):
@@ -623,6 +628,7 @@ class RoomMindCoordinator(DataUpdateCoordinator):
                             "price_shift": (rs.get("price_shift_heat") or -(rs.get("price_shift_cool") or 0.0)) or "",
                             "co2": rs.get("co2"),
                             "schedule": get_active_schedule_entity(self.hass, rooms.get(area_id, {})) or "",
+                            "occupied": _occupied_field(room_occupied(self.hass, rooms.get(area_id, {}))),
                             **self._model_inputs.get(area_id, {}),
                         },
                     )

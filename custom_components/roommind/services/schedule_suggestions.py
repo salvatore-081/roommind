@@ -1,4 +1,4 @@
-"""Schedule suggestions for a room: history and schedules in, what the panel shows out."""
+"""Schedule suggestions of all rooms: history and schedules in, what the schedule editor shows out."""
 
 from __future__ import annotations
 
@@ -10,60 +10,46 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from ..utils.schedule_utils import read_schedule_blocks
-from .schedule_advisor import LOOKBACK_DAYS, MIN_DAYS, Suggestion, suggest_schedule_changes
+from .schedule_advisor import LOOKBACK_DAYS, MIN_DAYS, suggest_schedule_changes
 
 if TYPE_CHECKING:
     from ..coordinator import RoomMindCoordinator
+    from ..store import RoomMindStore
 
-# A dismissed suggestion stays hidden this long, then the history may bring it up again
-DISMISS_SECONDS = 28 * 24 * 3600
-
-
-def _overlaps(dismissed: dict, schedule_entity_id: str, suggestion: dict) -> bool:
-    return bool(
-        dismissed.get("schedule_entity_id") == schedule_entity_id
-        and dismissed.get("kind") == suggestion["kind"]
-        and set(dismissed.get("weekdays", [])) & set(suggestion["weekdays"])
-        and dismissed.get("from", "") < suggestion["to"]
-        and suggestion["from"] < dismissed.get("to", "")
-    )
+# Dismissed suggestions kept per room; the oldest go first
+MAX_DISMISSED = 100
 
 
-def dismissed_after(dismissed: list[dict], entry: dict, now: float) -> list[dict]:
-    """The room's dismissed suggestions with ``entry`` added and the expired ones dropped."""
-    kept = [d for d in dismissed if now - d.get("at", 0) < DISMISS_SECONDS]
-    return [*kept, {**entry, "at": now}]
+def is_dismissed(dismissed: list[dict], schedule_entity_id: str, suggestion: dict) -> bool:
+    """True when a dismissed suggestion of the same kind covers part of this one.
 
-
-def is_dismissed(dismissed: list[dict], schedule_entity_id: str, suggestion: dict, now: float) -> bool:
-    """True while a dismissed suggestion of the same kind covers part of this one."""
+    A suggestion that only moved a little stays hidden; a different one (another kind,
+    other weekdays, another time of the day) shows up.
+    """
     return any(
-        now - d.get("at", 0) < DISMISS_SECONDS and _overlaps(d, schedule_entity_id, suggestion) for d in dismissed
+        d.get("schedule_entity_id") == schedule_entity_id
+        and d.get("kind") == suggestion["kind"]
+        and set(d.get("weekdays", [])) & set(suggestion["weekdays"])
+        and d.get("from", "") < suggestion["to"]
+        and suggestion["from"] < d.get("to", "")
+        for d in dismissed
     )
 
 
-async def build_schedule_suggestions(
+async def room_suggestions(
     hass: HomeAssistant,
     room: dict,
     coordinator: RoomMindCoordinator | None,
-) -> dict:
-    """What the occupancy history of a room suggests changing in each of its schedules.
-
-    ``available`` is False for a room without occupancy sensors or schedules:
-    there is nothing to compare.
-    """
-    area_id = room["area_id"]
+    *,
+    with_dismissed: bool = False,
+) -> dict[str, list[dict]]:
+    """Suggestions per schedule of a room; nothing without occupancy sensors, schedules or history."""
     schedules = [s.get("entity_id", "") for s in room.get("schedules", []) if s.get("entity_id")]
-    result: dict = {
-        "available": bool(room.get("occupancy_sensors")) and bool(schedules),
-        "lookback_days": LOOKBACK_DAYS,
-        "min_days": MIN_DAYS,
-        "schedules": [],
-    }
     history_store = getattr(coordinator, "_history_store", None)
-    if not result["available"] or history_store is None:
-        return result
+    if not room.get("occupancy_sensors") or not schedules or history_store is None:
+        return {}
 
+    area_id = room["area_id"]
     now = time.time()
     start = now - (LOOKBACK_DAYS + 1) * 86400
     rows = await hass.async_add_executor_job(history_store.read_history, area_id, None, start, None)
@@ -74,19 +60,59 @@ async def build_schedule_suggestions(
         return local
 
     today = to_local(now).date()
-    dismissed = room.get("dismissed_schedule_suggestions", [])
+    dismissed = [] if with_dismissed else room.get("dismissed_schedule_suggestions", [])
+    result: dict[str, list[dict]] = {}
     for entity_id in schedules:
         blocks = await read_schedule_blocks(hass, entity_id)
         if blocks is None:
             continue
-        found: list[Suggestion] = await hass.async_add_executor_job(
+        found = await hass.async_add_executor_job(
             suggest_schedule_changes, rows, blocks, to_local, today, entity_id, len(schedules) > 1
         )
         suggestions = [s.as_dict() for s in found]
-        result["schedules"].append(
-            {
-                "entity_id": entity_id,
-                "suggestions": [s for s in suggestions if not is_dismissed(dismissed, entity_id, s, now)],
-            }
-        )
+        result[entity_id] = [s for s in suggestions if not is_dismissed(dismissed, entity_id, s)]
     return result
+
+
+async def build_schedule_suggestions(
+    hass: HomeAssistant,
+    rooms: dict[str, dict],
+    coordinator: RoomMindCoordinator | None,
+) -> dict:
+    """Open suggestions by schedule: for each, the rooms whose occupancy history suggests a change."""
+    schedules: dict[str, list[dict]] = {}
+    for area_id, room in rooms.items():
+        for entity_id, suggestions in (await room_suggestions(hass, room, coordinator)).items():
+            if suggestions:
+                schedules.setdefault(entity_id, []).append({"area_id": area_id, "suggestions": suggestions})
+    return {"lookback_days": LOOKBACK_DAYS, "min_days": MIN_DAYS, "schedules": schedules}
+
+
+async def dismiss_schedule_suggestions(
+    hass: HomeAssistant,
+    store: RoomMindStore,
+    coordinator: RoomMindCoordinator | None,
+    schedule_entity_id: str,
+) -> int:
+    """Hide what is suggested for a schedule right now, in every room that uses it.
+
+    Returns how many suggestions were hidden. They stay hidden; new ones show up.
+    """
+    hidden = 0
+    now = time.time()
+    for area_id, room in store.get_rooms().items():
+        current = (await room_suggestions(hass, room, coordinator)).get(schedule_entity_id, [])
+        if not current:
+            continue
+        entries = [
+            {
+                "schedule_entity_id": schedule_entity_id,
+                **{key: s[key] for key in ("kind", "weekdays", "from", "to")},
+                "at": now,
+            }
+            for s in current
+        ]
+        dismissed = [*room.get("dismissed_schedule_suggestions", []), *entries][-MAX_DISMISSED:]
+        await store.async_update_room(area_id, {"dismissed_schedule_suggestions": dismissed})
+        hidden += len(entries)
+    return hidden

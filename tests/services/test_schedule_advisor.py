@@ -45,7 +45,7 @@ def _day_rows(day: date, *present: tuple[str, str], reason: str = "", schedule: 
     return [
         {
             "timestamp": _ts(day, minute),
-            "model_occupancy": 1.0 if any(a <= minute < b for a, b in ranges) else 0.0,
+            "occupied": 1.0 if any(a <= minute < b for a, b in ranges) else 0.0,
             "target_reason": reason,
             "schedule": schedule,
         }
@@ -181,7 +181,7 @@ def test_short_pulses_do_not_count_as_presence():
     for row in rows:
         minute = int(row["timestamp"] % 86400 // 60)
         if minute < 6 * 60 and minute % 15 == 0:
-            row["model_occupancy"] = 1.0
+            row["occupied"] = 1.0
     assert _suggest(rows, _week(("09:00", "22:00"))) == []
 
 
@@ -222,7 +222,7 @@ def test_rows_without_schedule_count_only_for_a_single_schedule_room():
 
 
 def test_corrupt_rows_are_skipped():
-    rows = _history(("09:00", "21:00")) + [{"timestamp": "x"}, {"model_occupancy": 1.0}, {"timestamp": _ts(FIRST, 5)}]
+    rows = _history(("09:00", "21:00")) + [{"timestamp": "x"}, {"occupied": 1.0}, {"timestamp": _ts(FIRST, 5)}]
     assert len(_suggest(rows, _week(("09:00", "22:00")))) == 1
 
 
@@ -256,3 +256,12 @@ def test_pause_with_missing_data_is_not_filled():
     used = used_slots(occupancy_slots(rows, _local))[FIRST]
     assert used[36:38] == [None, None]
     assert used_slots({}) == {}
+
+
+def test_time_without_an_answer_from_the_sensors_is_not_an_empty_room():
+    """Before the room had a sensor the history says nothing: no suggestion from those days."""
+    rows = _history(("09:00", "22:00"))
+    for row in rows:
+        row["occupied"] = ""
+        row["model_occupancy"] = 0.0
+    assert _suggest(rows, _week(("09:00", "22:00"))) == []

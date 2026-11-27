@@ -12,6 +12,11 @@ import { isAdmin } from "../../utils/schedule-api";
 import { formatClock, haTimeZone, sameDayInZone } from "../../utils/analytics-time";
 import { openEntityInfo } from "../../utils/events";
 import { roomNameOf, usageText } from "../../utils/schedule-usage";
+import {
+  fetchSuggestions,
+  suggestionCount,
+  type ScheduleSuggestions,
+} from "../../utils/schedule-suggestions";
 import { tokens } from "../../styles/tokens";
 import "../shared/rs-list-card";
 import "../shared/rs-list-row";
@@ -30,7 +35,15 @@ export class RsScheduleOverview extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @property({ attribute: false }) public rooms: Record<string, RoomConfig> = {};
 
+  /** Open suggestions from the occupancy history, by schedule. */
+  @state() private _suggestions: ScheduleSuggestions | null = null;
   @state() private _creating = false;
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    void fetchSuggestions(this.hass).then((data) => (this._suggestions = data));
+  }
+
   @state() private _createKind: "climate" | "cover" = "climate";
 
   private _items(): ScheduleItem[] {
@@ -89,6 +102,7 @@ export class RsScheduleOverview extends LitElement {
       l,
     );
     const on = this.hass.states[item.entityId]?.state === "on";
+    const suggested = cover ? 0 : suggestionCount(this._suggestions, item.entityId);
     return html`<rs-list-row
       clickable
       chevron
@@ -100,6 +114,13 @@ export class RsScheduleOverview extends LitElement {
       .secondary=${[used || localize("schedules.unused", l), this._stateText(item.entityId)]
         .filter(Boolean)
         .join(" · ")}
+      .value=${
+        suggested
+          ? localize(suggested === 1 ? "suggestions.count_one" : "suggestions.count", l, {
+              count: suggested,
+            })
+          : ""
+      }
       @row-click=${() =>
         this._open(item.entityId, cover ? "cover" : item.rooms.length ? "climate" : "")}
       @icon-click=${() => this._moreInfo(item.entityId)}

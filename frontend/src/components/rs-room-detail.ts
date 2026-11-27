@@ -16,7 +16,6 @@ import type {
 } from "../types";
 import "./room-detail/rs-room-hero";
 import "./rs-schedule-settings";
-import "./rs-schedule-suggestions";
 import type { ScheduleCardPart } from "./rs-schedule-settings";
 import "./room-detail/rs-target-temps";
 import "./room-detail/rs-price-shift";
@@ -730,12 +729,6 @@ export class RsRoomDetail extends LitElement {
           @follow-device-setpoint-changed=${this._onFollowDeviceSetpointChanged}
         ></rs-schedule-settings>
       </rs-list-card>
-
-      <rs-schedule-suggestions
-        .hass=${this.hass}
-        .roomId=${this.area.area_id}
-        .schedules=${this._schedules.map((entry) => entry.entity_id)}
-      ></rs-schedule-suggestions>
 
       <rs-list-card
         .heading=${localize("room.section.devices", l)}

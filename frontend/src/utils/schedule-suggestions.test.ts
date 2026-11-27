@@ -2,7 +2,11 @@ import { describe, expect, test } from "vitest";
 import { emptyWeek, type Week, type Weekday } from "./schedule-week";
 import {
   applySuggestion,
+  applyToDay,
+  dayChanges,
   savesHeating,
+  suggestionCount,
+  weekChanges,
   weekdaysText,
   type ScheduleSuggestion,
   type SuggestionKind,
@@ -134,4 +138,51 @@ describe("weekdaysText", () => {
       ),
     ).toBe("Every day");
   });
+});
+
+describe("dayChanges", () => {
+  const both: Weekday[] = ["monday", "tuesday"];
+
+  test("a removal is what it cuts from the blocks of that day", () => {
+    const w = week([h(9), h(22), 20]);
+    const s = [suggestion("shorten_end", "21:00:00", "23:00:00", both)];
+    expect(dayChanges(w[0], 0, s)).toEqual([{ start: h(21), end: h(22), add: false }]);
+    expect(dayChanges(w[2], 2, s)).toEqual([]);
+  });
+
+  test("an addition is what is not heated yet", () => {
+    const w = week([h(9), h(22), 20], [h(23), h(24), 20]);
+    const s = [suggestion("extend_end", "21:00:00", "24:00:00")];
+    expect(dayChanges(w[0], 0, s)).toEqual([{ start: h(22), end: h(23), add: true }]);
+  });
+
+  test("nothing is left once the suggestion is applied to the day", () => {
+    const s = [
+      suggestion("shorten_start", "09:00:00", "10:00:00", both),
+      suggestion("extend_end", "22:00:00", "23:30:00", both),
+    ];
+    const before = week([h(9), h(22), 20]);
+    expect(weekChanges(before, s).map((d) => d.length)).toEqual([2, 2, 0, 0, 0, 0, 0]);
+    const after = applyToDay(before, 0, s);
+    expect(after[0]).toEqual([{ start: h(10), end: h(23.5), data: { temperature: 20 } }]);
+    expect(after[1]).toEqual(before[1]);
+    expect(weekChanges(after, s).map((d) => d.length)).toEqual([0, 2, 0, 0, 0, 0, 0]);
+  });
+});
+
+test("suggestionCount adds up the rooms of a schedule", () => {
+  const one = suggestion("pause", "12:00:00", "14:00:00");
+  const data = {
+    lookback_days: 56,
+    min_days: 10,
+    schedules: {
+      "schedule.a": [
+        { area_id: "x", suggestions: [one, one] },
+        { area_id: "y", suggestions: [one] },
+      ],
+    },
+  };
+  expect(suggestionCount(data, "schedule.a")).toBe(3);
+  expect(suggestionCount(data, "schedule.b")).toBe(0);
+  expect(suggestionCount(null, "schedule.a")).toBe(0);
 });

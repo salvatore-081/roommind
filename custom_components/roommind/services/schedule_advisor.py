@@ -60,15 +60,6 @@ KIND_PAUSE = "pause"
 KIND_EXTEND_END = "extend_end"
 KIND_EXTEND_START = "extend_start"
 KIND_ADD_BLOCK = "add_block"
-SUGGESTION_KINDS = (
-    KIND_SHORTEN_END,
-    KIND_SHORTEN_START,
-    KIND_REMOVE_BLOCK,
-    KIND_PAUSE,
-    KIND_EXTEND_END,
-    KIND_EXTEND_START,
-    KIND_ADD_BLOCK,
-)
 
 _NOT_AT_HOME = (TARGET_REASON_AWAY, TARGET_REASON_VACATION)
 
@@ -132,6 +123,9 @@ def occupancy_slots(
 ) -> dict[date, list[bool | None]]:
     """Occupied / empty / unknown per slot and local day.
 
+    Reads ``occupied``, which is empty while the room had no occupancy sensor or
+    none answered: such times are unknown, not "empty".
+
     Unknown (None): no samples, nobody home or on vacation (the schedule did not
     apply), or, with ``schedule_entity_id``, another schedule was active. Rows
     from before the history recorded the active schedule carry none: they count
@@ -152,7 +146,7 @@ def occupancy_slots(
             excluded.add(key)
             continue
         try:
-            value = float(row.get("model_occupancy", ""))
+            value = float(row.get("occupied", ""))
         except (TypeError, ValueError):
             continue
         samples.setdefault(key, []).append(value)

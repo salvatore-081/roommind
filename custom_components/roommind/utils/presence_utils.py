@@ -95,6 +95,14 @@ def _is_entity_home(state: State) -> bool:
     return bool(state.state == "on")
 
 
+def room_occupied(hass: HomeAssistant, room: dict) -> bool | None:
+    """Whether the room's occupancy sensors report somebody; None without sensors or while none answers."""
+    states = [state.state for eid in room.get("occupancy_sensors", []) if (state := hass.states.get(eid))]
+    if "on" in states:
+        return True
+    return False if "off" in states else None
+
+
 def is_room_vacant(hass: HomeAssistant, room: dict, now: float) -> bool:
     """Return True once every occupancy sensor of an occupancy-eco room has been off for the delay (#180).
 

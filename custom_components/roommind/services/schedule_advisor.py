@@ -25,7 +25,7 @@ How a suggestion is made
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from itertools import pairwise
@@ -120,6 +120,7 @@ def occupancy_slots(
     to_local: Callable[[float], datetime],
     schedule_entity_id: str | None = None,
     only_tagged: bool = False,
+    aliases: Collection[str] = (),
 ) -> dict[date, list[bool | None]]:
     """Occupied / empty / unknown per slot and local day.
 
@@ -130,7 +131,9 @@ def occupancy_slots(
     apply), or, with ``schedule_entity_id``, another schedule was active. Rows
     from before the history recorded the active schedule carry none: they count
     unless ``only_tagged`` (a room with several schedules cannot tell them apart).
+    ``aliases``: schedules this one was copied from; their rows count as its own.
     """
+    own = {schedule_entity_id, *aliases}
     samples: dict[tuple[date, int], list[float]] = {}
     excluded: set[tuple[date, int]] = set()
     for row in rows:
@@ -141,7 +144,7 @@ def occupancy_slots(
         local = to_local(ts)
         key = (local.date(), (local.hour * 60 + local.minute) // SLOT_MINUTES)
         active = row.get("schedule") or ""
-        other_schedule = bool(schedule_entity_id) and (active != schedule_entity_id if active else only_tagged)
+        other_schedule = bool(schedule_entity_id) and (active not in own if active else only_tagged)
         if row.get("target_reason") in _NOT_AT_HOME or other_schedule:
             excluded.add(key)
             continue
@@ -209,15 +212,29 @@ def used_slots(days: dict[date, list[bool | None]]) -> dict[date, list[bool | No
 def _suggest_for_group(
     weekdays: tuple[str, ...],
     heated: tuple[bool, ...],
-    group_days: list[list[bool | None]],
+    rooms: list[list[list[bool | None]]],
 ) -> list[Suggestion]:
-    counts = [sum(1 for day in group_days if day[s] is not None) for s in range(SLOTS_PER_DAY)]
-    shares = [
-        (sum(1 for day in group_days if day[s]) / counts[s]) if counts[s] >= MIN_DAYS else None
-        for s in range(SLOTS_PER_DAY)
-    ]
-    drop = [heated[s] and (share := shares[s]) is not None and share < DROP_BELOW_SHARE for s in range(SLOTS_PER_DAY)]
-    add = [not heated[s] and (share := shares[s]) is not None and share >= ADD_FROM_SHARE for s in range(SLOTS_PER_DAY)]
+    """Suggestions for weekdays with the same blocks, from the days of every room on the schedule.
+
+    A slot changes only when all rooms with enough days agree: empty in each of them, or in
+    use in each of them. A room without enough days for a slot has no say there.
+    """
+    counts: list[int] = []
+    shares: list[float | None] = []
+    drop: list[bool] = []
+    add: list[bool] = []
+    for s in range(SLOTS_PER_DAY):
+        known = []
+        for days in rooms:
+            n = sum(1 for day in days if day[s] is not None)
+            if n >= MIN_DAYS:
+                known.append((n, sum(1 for day in days if day[s]) / n))
+        counts.append(min((n for n, _ in known), default=0))
+        room_shares = [share for _, share in known]
+        drop.append(heated[s] and bool(known) and max(room_shares) < DROP_BELOW_SHARE)
+        add.append(not heated[s] and bool(known) and min(room_shares) >= ADD_FROM_SHARE)
+        # The room that agrees least: the fullest one for a removal, the emptiest for an addition
+        shares.append(None if not known else max(room_shares) if heated[s] else min(room_shares))
 
     def make(kind: str, start: int, end: int) -> Suggestion:
         known = [shares[s] for s in range(start, end)]
@@ -252,6 +269,43 @@ def _suggest_for_group(
     return sorted(out, key=lambda s: s.start_min)
 
 
+def usage_days(
+    rows: Iterable[dict],
+    to_local: Callable[[float], datetime],
+    today: date,
+    schedule_entity_id: str | None = None,
+    only_tagged: bool = False,
+    aliases: Collection[str] = (),
+) -> dict[date, list[bool | None]]:
+    """The days a room's history says something about one schedule, with the slots it was in use.
+
+    ``today`` is left out (it is not over yet), as is everything older than
+    ``LOOKBACK_DAYS``. Pass ``schedule_entity_id`` and ``only_tagged`` for a room
+    with several schedules: only rows recorded under this schedule count.
+    """
+    first_day = today - timedelta(days=LOOKBACK_DAYS)
+    slots = occupancy_slots(rows, to_local, schedule_entity_id, only_tagged, aliases)
+    return {day: used for day, used in used_slots(slots).items() if first_day <= day < today}
+
+
+def suggest_from_days(rooms_days: list[dict[date, list[bool | None]]], schedule_blocks: dict) -> list[Suggestion]:
+    """Suggestions for a schedule from the days of the rooms that use it (``usage_days`` of each).
+
+    With several rooms only what all of them agree on is suggested.
+    """
+    groups: dict[tuple[bool, ...], list[str]] = {}
+    for weekday in WEEKDAYS:
+        groups.setdefault(heated_slots(schedule_blocks, weekday), []).append(weekday)
+
+    out: list[Suggestion] = []
+    for heated, names in groups.items():
+        rooms = [[slots for day, slots in days.items() if WEEKDAYS[day.weekday()] in names] for days in rooms_days]
+        rooms = [days for days in rooms if len(days) >= MIN_DAYS]
+        if rooms:
+            out.extend(_suggest_for_group(tuple(names), heated, rooms))
+    return sorted(out, key=lambda s: (WEEKDAYS.index(s.weekdays[0]), s.start_min))
+
+
 def suggest_schedule_changes(
     rows: Iterable[dict],
     schedule_blocks: dict,
@@ -260,27 +314,5 @@ def suggest_schedule_changes(
     schedule_entity_id: str | None = None,
     only_tagged: bool = False,
 ) -> list[Suggestion]:
-    """Suggestions for one schedule from the history rows of its room.
-
-    ``today`` is left out (it is not over yet), as is everything older than
-    ``LOOKBACK_DAYS``. Pass ``schedule_entity_id`` and ``only_tagged`` for a room
-    with several schedules: only rows recorded under this schedule count.
-    """
-    first_day = today - timedelta(days=LOOKBACK_DAYS)
-    days = {
-        day: slots
-        for day, slots in used_slots(occupancy_slots(rows, to_local, schedule_entity_id, only_tagged)).items()
-        if first_day <= day < today
-    }
-
-    groups: dict[tuple[bool, ...], list[str]] = {}
-    for weekday in WEEKDAYS:
-        groups.setdefault(heated_slots(schedule_blocks, weekday), []).append(weekday)
-
-    out: list[Suggestion] = []
-    for heated, names in groups.items():
-        group_days = [slots for day, slots in days.items() if WEEKDAYS[day.weekday()] in names]
-        if len(group_days) < MIN_DAYS:
-            continue
-        out.extend(_suggest_for_group(tuple(names), heated, group_days))
-    return sorted(out, key=lambda s: (WEEKDAYS.index(s.weekdays[0]), s.start_min))
+    """Suggestions for one schedule from the history rows of a single room."""
+    return suggest_from_days([usage_days(rows, to_local, today, schedule_entity_id, only_tagged)], schedule_blocks)

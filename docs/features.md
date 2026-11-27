@@ -58,13 +58,14 @@ Per room, optional. Occupancy sensors (motion, presence) always help the thermal
 
 ### Schedule suggestions
 
-A room with occupancy sensors and a schedule compares the two: the room page lists what the last 8 weeks of occupancy suggest changing in each schedule. A block that ends long after everybody left ("end at 21:30 instead of 22:00"), one that starts before anybody arrives, a regular pause of more than an hour in the middle, a block nobody uses, and the other way round: a room that is regularly used after its block is over or before it starts.
+A room with occupancy sensors and a schedule compares the two. When the last 8 weeks of occupancy differ from a schedule, the list of schedules marks it, and the schedule editor shows a banner above the week: a block that ends long after everybody left ("end at 21:30 instead of 22:00"), one that starts before anybody arrives, a regular pause of more than an hour in the middle, a block nobody uses, and the other way round: a room that is regularly used after its block is over or before it starts.
 
+- "Show in the week" draws the changes over the week as it is: hatched where heating would stop, dashed where it would start. All seven days stay visible; a day with a change gets a check mark that applies it to that day only. The schedule is saved like any other edit and the change can be undone. "Dismiss" hides the current suggestions; they come back only when the history suggests something new.
 - A suggestion needs at least 10 days. Weekdays with the same blocks are counted together, a room with several schedules counts each day for the schedule that was in force.
 - Heated time is proposed for removal when the room was in use on fewer than 2 days out of 10, unheated time is proposed as heated when it was in use on at least 8 out of 10. Changes under 30 minutes are left alone.
 - Presence is read in quarters of an hour: a quarter counts when the sensors were on for at least half of it, and only together with a neighbouring one. A pet crossing the room or a quick walk through does not make the room "in use". Pauses of up to an hour between two uses count as used.
-- Days with nobody home or on vacation are left out: the schedule did not apply.
-- Admins apply a suggestion with one click (schedule helpers created in the UI; added time takes the temperature of the block it extends, a new block the comfort temperature) or dismiss it, which hides it for four weeks. A schedule shared with other rooms changes for them as well.
+- Days with nobody home or on vacation are left out: the schedule did not apply. Time the room had no occupancy sensor, or none answered, is left out as well: the history counts from the day the sensors are assigned.
+- Added time takes the temperature of the block it extends, a new block the comfort temperature. A schedule used by several rooms shows the suggestions of the room it was opened from (else of the first room that has some) and changes for all of them.
 
 ### Vacation
 

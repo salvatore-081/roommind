@@ -44,8 +44,11 @@ DETAIL_FIELDS = [
     "room_temp_min",
     # Room air CO2 in ppm (#267)
     "co2",
-    # Schedule in force (entity id), so the schedule suggestions can tell a room's schedules apart
+    # For the schedule suggestions: the schedule in force (entity id), and whether the occupancy
+    # sensors reported somebody (1) or nobody (0); empty without sensors or while none answers.
+    # A history bucket holds the share of its rows with somebody.
     "schedule",
+    "occupied",
     # What the model learned from (analytics backtest): signed delivered power share
     # (+ heating, - cooling), sun behind the covers, residual heat share, occupancy
     *MODEL_INPUT_FIELDS,
@@ -144,6 +147,7 @@ class HistoryStore:
                     "price_shift": data.get("price_shift", ""),
                     "co2": data.get("co2", ""),
                     "schedule": data.get("schedule", ""),
+                    "occupied": data.get("occupied", ""),
                     **{field: data.get(field, "") for field in MODEL_INPUT_FIELDS},
                     "flow_temp": data.get("flow_temp", ""),
                     **{key: int(mode == run and previous != run) for run, key in START_FIELDS.items()},
@@ -290,6 +294,7 @@ class HistoryStore:
                 "price",
                 "price_shift",
                 "co2",
+                "occupied",
                 *MODEL_INPUT_FIELDS,
                 "flow_temp",
             ):

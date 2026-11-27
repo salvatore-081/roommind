@@ -32,11 +32,23 @@ export interface RoomSuggestions {
   suggestions: ScheduleSuggestion[];
 }
 
-/** Open suggestions by schedule entity id, one entry per room whose occupancy suggests a change. */
+/** What the rooms of one schedule suggest. */
+export interface SharedSuggestions {
+  /** Rooms that use the schedule for their temperature. */
+  rooms: string[];
+  /** Those of them without occupancy sensors: they have no say and get the change anyway. */
+  without_sensors: string[];
+  /** What every room with occupancy data agrees on (all of it, for a schedule of one room). */
+  common: ScheduleSuggestion[];
+  /** Rooms used differently from the others, each with what it would change on its own. */
+  per_room: RoomSuggestions[];
+}
+
+/** Open suggestions by schedule entity id. */
 export interface ScheduleSuggestions {
   lookback_days: number;
   min_days: number;
-  schedules: Record<string, RoomSuggestions[]>;
+  schedules: Record<string, SharedSuggestions>;
 }
 
 /** A stretch of a day a suggestion would change: heat it (`add`) or stop heating it. */
@@ -140,9 +152,11 @@ export async function fetchSuggestions(hass: HomeAssistant): Promise<ScheduleSug
   }
 }
 
-/** How many suggestions a schedule has, over all its rooms. */
+/** How many suggestions a schedule has: the shared ones plus those of rooms used differently. */
 export function suggestionCount(data: ScheduleSuggestions | null, entityId: string): number {
-  return (data?.schedules[entityId] ?? []).reduce((n, room) => n + room.suggestions.length, 0);
+  const entry = data?.schedules[entityId];
+  if (!entry) return 0;
+  return entry.common.length + entry.per_room.reduce((n, room) => n + room.suggestions.length, 0);
 }
 
 /**

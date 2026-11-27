@@ -65,7 +65,8 @@ A room with occupancy sensors and a schedule compares the two. When the last 8 w
 - Heated time is proposed for removal when the room was in use on fewer than 2 days out of 10, unheated time is proposed as heated when it was in use on at least 8 out of 10. Changes under 30 minutes are left alone.
 - Presence is read in quarters of an hour: a quarter counts when the sensors were on for at least half of it, and only together with a neighbouring one. A pet crossing the room or a quick walk through does not make the room "in use". Pauses of up to an hour between two uses count as used.
 - Days with nobody home or on vacation are left out: the schedule did not apply. Time the room had no occupancy sensor, or none answered, is left out as well: the history counts from the day the sensors are assigned.
-- Added time takes the temperature of the block it extends, a new block the comfort temperature. A schedule used by several rooms shows the suggestions of the room it was opened from (else of the first room that has some) and changes for all of them.
+- Added time takes the temperature of the block it extends, a new block the comfort temperature.
+- A schedule used by several rooms gets only what all of them agree on: time every room is empty in, or every room is in use in. A room without occupancy sensors has no say; the banner names it, since the change applies to it as well. A room that is used differently from the others is listed on its own with what it would change, and "Create a copy" gives it its own schedule: a copy of the shared one that takes its place in the room (also in a room with several schedules and a selector), opened with the room's suggestions. The other rooms keep the shared schedule, and the room's history under it counts for the copy.
 
 ### Vacation
 

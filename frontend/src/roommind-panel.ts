@@ -498,6 +498,7 @@ export class RoomMindPanel extends LitElement {
         .controlMode=${this._controlMode}
         .comfortWeight=${this._comfortWeight}
         @schedule-closed=${this._onScheduleClosed}
+        @open-schedule-editor=${this._onOpenCopiedSchedule}
       ></rs-schedule-editor>`;
     }
     switch (this._activeTab) {
@@ -771,6 +772,14 @@ export class RoomMindPanel extends LitElement {
       }
     }
   }
+
+  /** The editor made a room its own copy of a schedule: the room now uses it, then open it. */
+  private _onOpenCopiedSchedule = (
+    e: CustomEvent<{ entityId: string; areaId: string; kind?: "" | "climate" | "cover" }>,
+  ) => {
+    void this._loadRooms();
+    this._onOpenScheduleEditor(e);
+  };
 
   private _onOpenScheduleEditor(
     e: CustomEvent<{ entityId: string; areaId: string; kind?: "" | "climate" | "cover" }>,

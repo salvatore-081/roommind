@@ -49,9 +49,15 @@ FILL_GAP_SLOTS = 4
 DROP_BELOW_SHARE = 0.2
 # ... unheated slots used on at least this share of the days as heated
 ADD_FROM_SHARE = 0.8
-# Smallest change worth a suggestion: at the edge of a block, and in its middle
+# Smallest change worth a suggestion: at the edge of a block, and in its middle. A pause must be
+# longer than the gaps that count as used, or it would ask to stop heating for a gap the room
+# itself counts as in use.
 MIN_EDGE_SLOTS = 2
-MIN_PAUSE_SLOTS = 4
+MIN_PAUSE_SLOTS = FILL_GAP_SLOTS + 1
+# A piece of a block left between two removals (or between a removal and the block's edge) must be
+# at least this long: a short piece of heating between two pauses only warms the room up to let it
+# cool down again. The smaller of the removals around such a piece is dropped.
+MIN_PIECE_SLOTS = 4
 
 KIND_SHORTEN_END = "shorten_end"
 KIND_SHORTEN_START = "shorten_start"
@@ -209,6 +215,33 @@ def used_slots(days: dict[date, list[bool | None]]) -> dict[date, list[bool | No
     }
 
 
+def _without_short_pieces(heated: tuple[bool, ...], removals: list[Suggestion]) -> list[Suggestion]:
+    """The removals without those that would leave a piece of a block shorter than MIN_PIECE_SLOTS.
+
+    With every removal applied, a heated piece shorter than that which touches a removal costs
+    a warm-up for little use: the smallest removal next to it is dropped, until none is left.
+    A block that was short to begin with is left alone.
+    """
+    kept = sorted(removals, key=lambda s: s.start_min)
+    while True:
+        left = list(heated)
+        for s in kept:
+            left[s.start_min // SLOT_MINUTES : s.end_min // SLOT_MINUTES] = [False] * (
+                (s.end_min - s.start_min) // SLOT_MINUTES
+            )
+        culprit = None
+        for start, end in _runs(left):
+            if end - start >= MIN_PIECE_SLOTS:
+                continue
+            around = [s for s in kept if s.end_min == start * SLOT_MINUTES or s.start_min == end * SLOT_MINUTES]
+            if around:
+                culprit = min(around, key=lambda s: s.end_min - s.start_min)
+                break
+        if culprit is None:
+            return kept
+        kept.remove(culprit)
+
+
 def _suggest_for_group(
     weekdays: tuple[str, ...],
     heated: tuple[bool, ...],
@@ -259,6 +292,7 @@ def _suggest_for_group(
                 out.append(make(KIND_SHORTEN_START if at_start else KIND_SHORTEN_END, start, end))
         elif end - start >= MIN_PAUSE_SLOTS:
             out.append(make(KIND_PAUSE, start, end))
+    out = _without_short_pieces(heated, out)
     for start, end in _runs(add):
         if end - start < MIN_EDGE_SLOTS:
             continue

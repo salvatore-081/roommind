@@ -39,6 +39,10 @@ WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", 
 LOOKBACK_DAYS = 56
 # Days with data a slot needs before anything is proposed for it
 MIN_DAYS = 10
+# Days of the same weekday each room needs before that weekday is judged on its own; until
+# then weekdays with the same blocks are pooled. Weekdays that come to the same suggestion
+# are shown together again.
+MIN_DAYS_PER_WEEKDAY = 5
 # A slot is occupied when the sensors were on for this share of its samples
 OCCUPIED_SHARE = 0.5
 # Occupied slots count in runs of at least this many (30 min)
@@ -329,6 +333,7 @@ def _suggest_for_group(
     heated: tuple[bool, ...],
     rooms: list[list[list[bool | None]]],
     coast: CoastMinutes | None = None,
+    min_days: int = MIN_DAYS,
 ) -> list[Suggestion]:
     """Suggestions for weekdays with the same blocks, from the days of every room on the schedule.
 
@@ -343,7 +348,7 @@ def _suggest_for_group(
         known = []
         for days in rooms:
             n = sum(1 for day in days if day[s] is not None)
-            if n >= MIN_DAYS:
+            if n >= min_days:
                 known.append((n, sum(1 for day in days if day[s]) / n))
         counts.append(min((n for n, _ in known), default=0))
         room_shares = [share for _, share in known]
@@ -414,7 +419,9 @@ def suggest_from_days(
 ) -> list[Suggestion]:
     """Suggestions for a schedule from the days of the rooms that use it (``usage_days`` of each).
 
-    With several rooms only what all of them agree on is suggested. ``coast``: how long the
+    With several rooms only what all of them agree on is suggested. Weekdays with the same
+    blocks are judged one by one once every room has MIN_DAYS_PER_WEEKDAY of each (those that
+    come to the same change are merged), pooled before. ``coast``: how long the
     rooms stay warm after a block ends (the shortest of them); None leaves the ends where the
     use puts them.
     """
@@ -422,13 +429,46 @@ def suggest_from_days(
     for weekday in WEEKDAYS:
         groups.setdefault(heated_slots(schedule_blocks, weekday), []).append(weekday)
 
+    def days_of(names: list[str]) -> list[list[list[bool | None]]]:
+        return [[slots for day, slots in days.items() if WEEKDAYS[day.weekday()] in names] for days in rooms_days]
+
     out: list[Suggestion] = []
     for heated, names in groups.items():
-        rooms = [[slots for day, slots in days.items() if WEEKDAYS[day.weekday()] in names] for days in rooms_days]
-        rooms = [days for days in rooms if len(days) >= MIN_DAYS]
+        per_weekday = {name: days_of([name]) for name in names}
+        if len(names) > 1 and all(
+            all(len(days) >= MIN_DAYS_PER_WEEKDAY for days in rooms) for rooms in per_weekday.values()
+        ):
+            single: list[Suggestion] = []
+            for name, rooms in per_weekday.items():
+                single.extend(_suggest_for_group((name,), heated, rooms, coast, MIN_DAYS_PER_WEEKDAY))
+            out.extend(_merge_weekdays(single))
+            continue
+        rooms = [days for days in days_of(names) if len(days) >= MIN_DAYS]
         if rooms:
             out.extend(_suggest_for_group(tuple(names), heated, rooms, coast))
     return sorted(out, key=lambda s: (WEEKDAYS.index(s.weekdays[0]), s.start_min))
+
+
+def _merge_weekdays(suggestions: list[Suggestion]) -> list[Suggestion]:
+    """One suggestion for the weekdays that came to the same change, with their days added up."""
+    same: dict[tuple, list[Suggestion]] = {}
+    for s in suggestions:
+        same.setdefault((s.kind, s.start_min, s.end_min, s.warm_until_min), []).append(s)
+    merged = []
+    for (kind, start, end, warm), group in same.items():
+        days = sum(s.days for s in group)
+        merged.append(
+            Suggestion(
+                kind=kind,
+                weekdays=tuple(sorted((d for s in group for d in s.weekdays), key=WEEKDAYS.index)),
+                start_min=start,
+                end_min=end,
+                days=days,
+                share=sum(s.share * s.days for s in group) / days if days else 0.0,
+                warm_until_min=warm,
+            )
+        )
+    return merged
 
 
 def suggest_schedule_changes(

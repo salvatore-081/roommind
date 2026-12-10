@@ -1225,6 +1225,8 @@
   "suggestions.dismissed_one": "Suggerimento nascosto",
   "suggestions.legend_remove": "da togliere: stanza quasi sempre vuota",
   "suggestions.legend_add": "da aggiungere: stanza quasi sempre in uso",
+  "suggestions.warm_until": "in uso fino alle {until}, la stanza resta calda fino ad allora senza riscaldare",
+  "suggestions.legend_warm": "da togliere: la stanza resta calda",
   "suggestions.how_apply": "Spunta i giorni a cui applicarlo. Il programma si salva subito e si può annullare.",
   "suggestions.how_read_only": "Solo gli amministratori possono modificare questo programma.",
   "suggestions.apply_day": "Applica il suggerimento a {day}",

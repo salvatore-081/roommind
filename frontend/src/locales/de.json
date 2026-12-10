@@ -1225,6 +1225,8 @@
   "suggestions.dismissed_one": "Vorschlag ausgeblendet",
   "suggestions.legend_remove": "zu entfernen: Raum fast immer leer",
   "suggestions.legend_add": "hinzuzufügen: Raum fast immer genutzt",
+  "suggestions.warm_until": "bis {until} genutzt, der Raum bleibt bis dahin ohne Heizen warm",
+  "suggestions.legend_warm": "zu entfernen: Raum bleibt warm",
   "suggestions.how_apply": "Die Tage abhaken, für die er gelten soll. Der Zeitplan wird sofort gespeichert und lässt sich rückgängig machen.",
   "suggestions.how_read_only": "Nur Administratoren können diesen Zeitplan ändern.",
   "suggestions.apply_day": "Vorschlag für {day} übernehmen",

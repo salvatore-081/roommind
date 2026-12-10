@@ -1225,6 +1225,8 @@
   "suggestions.dismissed_one": "Suggestion masquée",
   "suggestions.legend_remove": "à retirer : pièce presque toujours vide",
   "suggestions.legend_add": "à ajouter : pièce presque toujours utilisée",
+  "suggestions.warm_until": "utilisée jusqu'à {until}, la pièce reste chaude jusque-là sans chauffer",
+  "suggestions.legend_warm": "à retirer : la pièce reste chaude",
   "suggestions.how_apply": "Cochez les jours où l'appliquer. Le planning est enregistré aussitôt et peut être annulé.",
   "suggestions.how_read_only": "Seuls les administrateurs peuvent modifier ce planning.",
   "suggestions.apply_day": "Appliquer la suggestion à {day}",

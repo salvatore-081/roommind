@@ -58,6 +58,14 @@ MIN_PAUSE_SLOTS = FILL_GAP_SLOTS + 1
 # at least this long: a short piece of heating between two pauses only warms the room up to let it
 # cool down again. The smaller of the removals around such a piece is dropped.
 MIN_PIECE_SLOTS = 4
+# Inertia: the end of a block moves earlier by the time the room keeps within this much of
+# the block's temperature without heating, at most by MAX_COAST_MINUTES.
+COAST_DROP_K = 0.5
+MAX_COAST_MINUTES = 60
+
+# How long a room stays warm after heating stops at the end of a block: weekday and the
+# minute the room is still used until in, minutes out (0: nothing known).
+CoastMinutes = Callable[[str, int], int]
 
 KIND_SHORTEN_END = "shorten_end"
 KIND_SHORTEN_START = "shorten_start"
@@ -80,6 +88,10 @@ class Suggestion:
     end_min: int
     days: int
     share: float
+    # With the room's inertia: when the room is still used up to this minute but the
+    # model says it stays warm enough without heating, the end moves earlier. None: not
+    # moved for inertia.
+    warm_until_min: int | None = None
 
     @property
     def saves(self) -> bool:
@@ -95,6 +107,7 @@ class Suggestion:
             "days": self.days,
             "share": round(self.share, 2),
             "minutes_per_week": (self.end_min - self.start_min) * len(self.weekdays) * (-1 if self.saves else 1),
+            "warm_until": None if self.warm_until_min is None else _clock(self.warm_until_min),
         }
 
 
@@ -242,10 +255,80 @@ def _without_short_pieces(heated: tuple[bool, ...], removals: list[Suggestion]) 
         kept.remove(culprit)
 
 
+def _with_inertia(
+    weekdays: tuple[str, ...],
+    heated: tuple[bool, ...],
+    suggestions: list[Suggestion],
+    make: Callable[[str, int, int], Suggestion],
+    coast: CoastMinutes,
+) -> list[Suggestion]:
+    """Moves the end of every block earlier by the time the room stays warm without heating.
+
+    The end the room's use asks for (the block's own, or the one an extension or a shortening
+    suggests) becomes that minus ``coast``, in whole slots, never leaving less than
+    MIN_PIECE_SLOTS of the block. A block that goes on past midnight into the next day's has
+    no end here, unless its start at midnight is moved too.
+    """
+    out = list(suggestions)
+    for start, end in _runs(list(heated)):
+        goes_on = heated[0] and not any(
+            s.kind in (KIND_SHORTEN_START, KIND_REMOVE_BLOCK) and s.start_min == 0 for s in out
+        )
+        if end == SLOTS_PER_DAY and goes_on:
+            continue
+        if any(s.kind == KIND_REMOVE_BLOCK and s.start_min == start * SLOT_MINUTES for s in out):
+            continue
+        own = next(
+            (
+                s
+                for s in out
+                if (s.kind == KIND_EXTEND_END and s.start_min == end * SLOT_MINUTES)
+                or (s.kind == KIND_SHORTEN_END and s.end_min == end * SLOT_MINUTES)
+            ),
+            None,
+        )
+        used_until = (
+            end
+            if own is None
+            else own.end_min // SLOT_MINUTES
+            if own.kind == KIND_EXTEND_END
+            else own.start_min // SLOT_MINUTES
+        )
+        lead = min(coast(weekdays[0], used_until * SLOT_MINUTES), MAX_COAST_MINUTES) // SLOT_MINUTES
+        first_kept = next(
+            (s for s in out if s.kind == KIND_SHORTEN_START and s.start_min == start * SLOT_MINUTES), None
+        )
+        block_start = start if first_kept is None else first_kept.end_min // SLOT_MINUTES
+        new_end = max(used_until - lead, block_start + MIN_PIECE_SLOTS)
+        if new_end >= used_until:
+            continue
+        if own is not None:
+            out.remove(own)
+        if new_end > end:
+            moved = make(KIND_EXTEND_END, end, new_end)
+        elif new_end < end:
+            moved = make(KIND_SHORTEN_END, new_end, end)
+        else:
+            continue
+        out.append(
+            Suggestion(
+                kind=moved.kind,
+                weekdays=moved.weekdays,
+                start_min=moved.start_min,
+                end_min=moved.end_min,
+                days=moved.days if own is None else own.days,
+                share=moved.share if own is None else own.share,
+                warm_until_min=used_until * SLOT_MINUTES,
+            )
+        )
+    return out
+
+
 def _suggest_for_group(
     weekdays: tuple[str, ...],
     heated: tuple[bool, ...],
     rooms: list[list[list[bool | None]]],
+    coast: CoastMinutes | None = None,
 ) -> list[Suggestion]:
     """Suggestions for weekdays with the same blocks, from the days of every room on the schedule.
 
@@ -300,6 +383,8 @@ def _suggest_for_group(
         before_block = end < SLOTS_PER_DAY and heated[end]
         kind = KIND_EXTEND_END if after_block else KIND_EXTEND_START if before_block else KIND_ADD_BLOCK
         out.append(make(kind, start, end))
+    if coast is not None:
+        out = _with_inertia(weekdays, heated, out, make, coast)
     return sorted(out, key=lambda s: s.start_min)
 
 
@@ -322,10 +407,16 @@ def usage_days(
     return {day: used for day, used in used_slots(slots).items() if first_day <= day < today}
 
 
-def suggest_from_days(rooms_days: list[dict[date, list[bool | None]]], schedule_blocks: dict) -> list[Suggestion]:
+def suggest_from_days(
+    rooms_days: list[dict[date, list[bool | None]]],
+    schedule_blocks: dict,
+    coast: CoastMinutes | None = None,
+) -> list[Suggestion]:
     """Suggestions for a schedule from the days of the rooms that use it (``usage_days`` of each).
 
-    With several rooms only what all of them agree on is suggested.
+    With several rooms only what all of them agree on is suggested. ``coast``: how long the
+    rooms stay warm after a block ends (the shortest of them); None leaves the ends where the
+    use puts them.
     """
     groups: dict[tuple[bool, ...], list[str]] = {}
     for weekday in WEEKDAYS:
@@ -336,7 +427,7 @@ def suggest_from_days(rooms_days: list[dict[date, list[bool | None]]], schedule_
         rooms = [[slots for day, slots in days.items() if WEEKDAYS[day.weekday()] in names] for days in rooms_days]
         rooms = [days for days in rooms if len(days) >= MIN_DAYS]
         if rooms:
-            out.extend(_suggest_for_group(tuple(names), heated, rooms))
+            out.extend(_suggest_for_group(tuple(names), heated, rooms, coast))
     return sorted(out, key=lambda s: (WEEKDAYS.index(s.weekdays[0]), s.start_min))
 
 

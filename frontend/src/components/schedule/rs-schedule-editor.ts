@@ -1175,10 +1175,17 @@ export class RsScheduleEditor extends LitElement {
               this._showSuggestions
                 ? html`<div class="suggestions-legend" aria-hidden="true">
                       ${
-                        pending.some((s) => savesHeating(s))
+                        pending.some((s) => savesHeating(s) && !s.warm_until)
                           ? html`<span
                               ><i class="remove"></i
                               >${localize("suggestions.legend_remove", l)}</span
+                            >`
+                          : nothing
+                      }
+                      ${
+                        pending.some((s) => savesHeating(s) && s.warm_until)
+                          ? html`<span
+                              ><i class="remove"></i>${localize("suggestions.legend_warm", l)}</span
                             >`
                           : nothing
                       }
@@ -1324,10 +1331,12 @@ export class RsScheduleEditor extends LitElement {
     const used = Math.round(s.share * s.days);
     return [
       weekdaysText(s.weekdays, l, localize("suggestions.every_day", l)),
-      localize(used === 1 ? "suggestions.evidence_one" : "suggestions.evidence", l, {
-        used,
-        days: s.days,
-      }),
+      s.warm_until
+        ? localize("suggestions.warm_until", l, { until: hm(parseTime(s.warm_until)) })
+        : localize(used === 1 ? "suggestions.evidence_one" : "suggestions.evidence", l, {
+            used,
+            days: s.days,
+          }),
       localize(savesHeating(s) ? "suggestions.effect_less" : "suggestions.effect_more", l, {
         time: formatHours(Math.abs(s.minutes_per_week) / 60, l),
       }),

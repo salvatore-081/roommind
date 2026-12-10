@@ -1099,8 +1099,21 @@ export class RsScheduleEditor extends LitElement {
                       ${pending.map((s) => html`<li>${this._suggestionText(s)}</li>`)}
                     </ul>
                     <div class="suggestions-legend" aria-hidden="true">
-                      <span><i class="remove"></i>${localize("suggestions.legend_remove", l)}</span>
-                      <span><i class="add"></i>${localize("suggestions.legend_add", l)}</span>
+                      ${
+                        pending.some((s) => savesHeating(s))
+                          ? html`<span
+                              ><i class="remove"></i
+                              >${localize("suggestions.legend_remove", l)}</span
+                            >`
+                          : nothing
+                      }
+                      ${
+                        pending.some((s) => !savesHeating(s))
+                          ? html`<span
+                              ><i class="add"></i>${localize("suggestions.legend_add", l)}</span
+                            >`
+                          : nothing
+                      }
                     </div>
                     <span class="suggestions-how"
                       >${localize(
@@ -1199,7 +1212,7 @@ export class RsScheduleEditor extends LitElement {
     }
   }
 
-  /** "Mon–Fri: end at 21:30 instead of 22:00 · in use on 1 of 14 days · 2.5 h less a week". */
+  /** "Mon–Fri: shorten the block to 21:30 (it now ends at 22:00) · in use on 1 of 14 days · 2.5 h less a week". */
   private _suggestionText(s: ScheduleSuggestion): string {
     const l = this.hass.language;
     const days = weekdaysText(s.weekdays, l, localize("suggestions.every_day", l));

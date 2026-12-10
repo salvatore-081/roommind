@@ -13,9 +13,11 @@ from custom_components.roommind.services.schedule_advisor import (
     KIND_SHORTEN_END,
     KIND_SHORTEN_START,
     MIN_DAYS,
+    SLOT_MINUTES,
     WEEKDAYS,
     heated_slots,
     occupancy_slots,
+    suggest_from_days,
     suggest_schedule_changes,
     used_slots,
 )
@@ -134,6 +136,43 @@ def test_regular_long_pause_inside_a_block():
 
 def test_pause_of_an_hour_is_not_worth_cooling_down():
     assert _suggest(_history(("08:00", "12:00"), ("13:00", "20:00")), _week(("08:00", "20:00"))) == []
+
+
+def _used_days(*used: tuple[str, str], days: int = 14) -> dict:
+    """Days already read as in use (``usage_days`` output) inside the given clock ranges."""
+    slots = [any(_clock(a) <= s * SLOT_MINUTES < _clock(b) for a, b in used) for s in range(24 * 60 // SLOT_MINUTES)]
+    return {FIRST + timedelta(days=i): list(slots) for i in range(days)}
+
+
+def test_pause_of_exactly_an_hour_is_not_suggested():
+    """A pause must be longer than the gaps that count as used."""
+    days = _used_days(("08:00", "12:00"), ("13:00", "20:00"))
+    assert suggest_from_days([days], _week(("08:00", "20:00"))) == []
+
+
+def test_pause_just_over_an_hour_is_suggested():
+    days = _used_days(("08:00", "12:00"), ("13:15", "20:00"))
+    (s,) = suggest_from_days([days], _week(("08:00", "20:00")))
+    assert (s.kind, s.start_min, s.end_min) == (KIND_PAUSE, _clock("12:00"), _clock("13:15"))
+
+
+def test_short_piece_between_two_pauses_keeps_the_larger_pause_only():
+    """45 minutes of heating between two pauses: the smaller pause goes."""
+    days = _used_days(("08:00", "12:00"), ("15:00", "15:45"), ("17:00", "20:00"))
+    (s,) = suggest_from_days([days], _week(("08:00", "20:00")))
+    assert (s.kind, s.start_min, s.end_min) == (KIND_PAUSE, _clock("12:00"), _clock("15:00"))
+
+
+def test_short_piece_left_at_the_edge_of_a_block_drops_the_removal():
+    """Shortening a block to its last 30 minutes leaves a piece not worth heating."""
+    days = _used_days(("07:30", "08:00"), ("18:00", "22:00"))
+    blocks = _week(("06:00", "08:00"), ("18:00", "22:00"))
+    assert suggest_from_days([days], blocks) == []
+
+
+def test_block_that_was_short_to_begin_with_is_left_alone():
+    days = _used_days(("07:30", "08:00"), ("18:00", "22:00"))
+    assert suggest_from_days([days], _week(("07:30", "08:00"), ("18:00", "22:00"))) == []
 
 
 def test_block_nobody_uses_is_removed():

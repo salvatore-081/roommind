@@ -1221,6 +1221,8 @@
   "suggestions.dismissed_one": "Suggestion hidden",
   "suggestions.legend_remove": "to remove: room almost always empty",
   "suggestions.legend_add": "to add: room almost always in use",
+  "suggestions.warm_until": "in use until {until}, the room stays warm until then without heating",
+  "suggestions.legend_warm": "to remove: the room stays warm",
   "suggestions.how_apply": "Tick the days to apply it to. The schedule is saved right away and can be undone.",
   "suggestions.how_read_only": "Only administrators can change this schedule.",
   "suggestions.apply_day": "Apply the suggestion to {day}",

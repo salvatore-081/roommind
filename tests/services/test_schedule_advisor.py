@@ -376,3 +376,32 @@ def test_inertia_ends_a_whole_day_block_whose_start_moves():
         _clock("22:00"),
         _clock("23:00"),
     )
+
+
+def test_weekdays_with_enough_days_are_judged_one_by_one_and_merged_again():
+    """Five weeks: weekdays leave at 21:00, the weekend stays until 23:30."""
+    work = _used_days(("09:00", "21:00"), days=35)
+    weekend = _used_days(("09:00", "23:30"), days=35)
+    days = {d: (weekend if d.weekday() >= 5 else work)[d] for d in work}
+    first, second = suggest_from_days([days], _week(("09:00", "22:00")))
+    assert (first.kind, first.weekdays, first.start_min, first.days) == (
+        KIND_SHORTEN_END,
+        WEEKDAYS[:5],
+        _clock("21:00"),
+        25,
+    )
+    assert (second.kind, second.weekdays, second.end_min, second.days) == (
+        KIND_EXTEND_END,
+        WEEKDAYS[5:],
+        _clock("23:30"),
+        10,
+    )
+
+
+def test_too_few_days_of_each_weekday_pool_them_as_before():
+    """Two weeks: the weekend habit is outvoted, nothing is suggested for it on its own."""
+    work = _used_days(("09:00", "21:00"))
+    weekend = _used_days(("09:00", "23:30"))
+    days = {d: (weekend if d.weekday() >= 5 else work)[d] for d in work}
+    suggestions = suggest_from_days([days], _week(("09:00", "22:00")))
+    assert all(s.weekdays == WEEKDAYS for s in suggestions)

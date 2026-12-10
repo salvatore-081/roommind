@@ -304,3 +304,75 @@ def test_time_without_an_answer_from_the_sensors_is_not_an_empty_room():
         row["occupied"] = ""
         row["model_occupancy"] = 0.0
     assert _suggest(rows, _week(("09:00", "22:00"))) == []
+
+
+def _coast(minutes: int):
+    return lambda _weekday, _minute: minutes
+
+
+def test_inertia_shortens_an_extension_and_says_until_when_the_room_stays_warm():
+    """Used until 23:30, warm for an hour without heating: heat until 22:30."""
+    days = _used_days(("09:00", "23:30"))
+    (s,) = suggest_from_days([days], _week(("09:00", "22:00")), _coast(60))
+    assert (s.kind, s.start_min, s.end_min, s.warm_until_min) == (
+        KIND_EXTEND_END,
+        _clock("22:00"),
+        _clock("22:30"),
+        _clock("23:30"),
+    )
+    assert s.as_dict()["warm_until"] == "23:30:00"
+
+
+def test_inertia_ends_a_block_the_room_uses_to_its_end_earlier():
+    days = _used_days(("09:00", "22:00"))
+    (s,) = suggest_from_days([days], _week(("09:00", "22:00")), _coast(50))
+    assert (s.kind, s.start_min, s.end_min, s.warm_until_min) == (
+        KIND_SHORTEN_END,
+        _clock("21:15"),
+        _clock("22:00"),
+        _clock("22:00"),
+    )
+
+
+def test_inertia_moves_a_shortened_end_further():
+    days = _used_days(("09:00", "21:00"))
+    (s,) = suggest_from_days([days], _week(("09:00", "22:00")), _coast(30))
+    assert (s.kind, s.start_min, s.end_min, s.warm_until_min) == (
+        KIND_SHORTEN_END,
+        _clock("20:30"),
+        _clock("22:00"),
+        _clock("21:00"),
+    )
+
+
+def test_inertia_leaves_at_least_an_hour_of_the_block():
+    days = _used_days(("20:00", "21:00"))
+    assert suggest_from_days([days], _week(("20:00", "21:00")), _coast(120)) == []
+
+
+def test_inertia_is_capped():
+    days = _used_days(("06:00", "22:00"))
+    (s,) = suggest_from_days([days], _week(("06:00", "22:00")), _coast(600))
+    assert (s.start_min, s.end_min) == (_clock("21:00"), _clock("22:00"))
+
+
+def test_inertia_does_not_end_a_block_that_goes_on_past_midnight():
+    days = _used_days(("00:00", "24:00"))
+    assert suggest_from_days([days], _week(("00:00", "24:00")), _coast(60)) == []
+
+
+def test_without_inertia_the_end_is_where_the_room_is_used():
+    days = _used_days(("09:00", "22:00"))
+    assert suggest_from_days([days], _week(("09:00", "22:00")), _coast(0)) == []
+    assert suggest_from_days([days], _week(("09:00", "22:00"))) == []
+
+
+def test_inertia_ends_a_whole_day_block_whose_start_moves():
+    days = _used_days(("06:30", "23:00"))
+    first, second = suggest_from_days([days], _week(("00:00", "24:00")), _coast(60))
+    assert (first.kind, first.end_min) == (KIND_SHORTEN_START, _clock("06:30"))
+    assert (second.kind, second.start_min, second.warm_until_min) == (
+        KIND_SHORTEN_END,
+        _clock("22:00"),
+        _clock("23:00"),
+    )

@@ -25,6 +25,11 @@ export interface ScheduleSuggestion {
   share: number;
   /** Heated minutes per week the change adds (negative: saves). */
   minutes_per_week: number;
+  /**
+   * "HH:MM:SS" when the end moved earlier for the room's inertia: the room is used until then
+   * and, by its learned model, stays warm enough without heating. Null otherwise.
+   */
+  warm_until?: string | null;
 }
 
 export interface RoomSuggestions {

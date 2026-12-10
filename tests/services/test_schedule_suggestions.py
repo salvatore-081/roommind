@@ -377,3 +377,26 @@ def test_room_occupied_reads_the_sensors(hass):
     assert room_occupied(hass, room("a", "c")) is False
     assert room_occupied(hass, room("c", "missing")) is None
     assert room_occupied(hass, room()) is None
+
+
+def test_minutes_to_cool_follows_the_model_and_is_capped():
+    from custom_components.roommind.control.thermal_model import RCModel
+    from custom_components.roommind.services.schedule_suggestions import minutes_to_cool
+
+    # Time constant 36 h, 14 K to the outside: about 0.39 K/h, half a degree in about 75 min
+    assert minutes_to_cool(RCModel(C=1.0, U=0.0275), 20.0, 6.0) == 60
+    assert 40 <= minutes_to_cool(RCModel(C=1.0, U=0.05), 20.0, 6.0) <= 45
+    assert minutes_to_cool(RCModel(C=1.0, U=0.5), 20.0, 6.0) == 0
+
+
+def test_typical_outdoor_is_the_median_around_that_time():
+    from custom_components.roommind.services.schedule_suggestions import typical_outdoor
+
+    today = dt_util.now().date()
+    rows = []
+    for back, outdoor in ((1, 4.0), (2, 6.0), (3, 30.0), (20, -10.0)):
+        day = dt_util.start_of_local_day() - timedelta(days=back)
+        rows.append({"timestamp": (day + timedelta(hours=22, minutes=10)).timestamp(), "outdoor_temp": outdoor})
+        rows.append({"timestamp": (day + timedelta(hours=12)).timestamp(), "outdoor_temp": 50.0})
+    assert typical_outdoor(rows, 22 * 60, today) == 6.0
+    assert typical_outdoor([], 22 * 60, today) is None

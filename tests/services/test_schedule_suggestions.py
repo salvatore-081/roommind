@@ -274,6 +274,24 @@ async def test_dismiss_hides_shared_and_per_room_but_a_new_one_shows(hass, store
 
 
 @pytest.mark.asyncio
+async def test_dismiss_one_hides_only_that_suggestion(hass, store):
+    coordinator = _coordinator_by_room({"living": 20, "kitchen": 21})
+    await _setup(hass, store, coordinator, "living", "kitchen")
+    before = (await _build(hass, store.get_rooms(), coordinator, store.get_settings()))[SCHEDULE]
+    (shared,) = before["common"]
+    assert before["per_room"]
+
+    # Another suggestion, or the same one of a room, hides nothing
+    assert await dismiss_schedule_suggestions(hass, store, coordinator, SCHEDULE, {**shared, "from": "05:00:00"}) == 0
+    assert await dismiss_schedule_suggestions(hass, store, coordinator, SCHEDULE, {**shared, "area_id": "living"}) == 0
+
+    assert await dismiss_schedule_suggestions(hass, store, coordinator, SCHEDULE, shared) == 1
+    after = (await _build(hass, store.get_rooms(), coordinator, store.get_settings()))[SCHEDULE]
+    assert after["common"] == []
+    assert after["per_room"] == before["per_room"]
+
+
+@pytest.mark.asyncio
 async def test_dismissed_list_is_capped(hass, store):
     coordinator = _coordinator(_rows())
     await _setup(hass, store, coordinator, "living")

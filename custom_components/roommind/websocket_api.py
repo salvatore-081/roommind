@@ -1251,6 +1251,13 @@ async def websocket_list_schedule_suggestions(
     {
         vol.Required("type"): "roommind/schedule_suggestions/dismiss",
         vol.Required("schedule_entity_id"): str,
+        vol.Optional("suggestion"): {
+            vol.Required("kind"): str,
+            vol.Required("weekdays"): [str],
+            vol.Required("from"): str,
+            vol.Required("to"): str,
+            vol.Optional("area_id", default=""): str,
+        },
     }
 )
 @websocket_api.async_response
@@ -1259,9 +1266,11 @@ async def websocket_dismiss_schedule_suggestions(
     connection: ActiveConnection,
     msg: dict,
 ) -> None:
-    """Hide the current suggestions of a schedule; new ones show up again."""
+    """Hide the current suggestions of a schedule, or only the one given; new ones show up again."""
     store = hass.data[DOMAIN]["store"]
-    hidden = await dismiss_schedule_suggestions(hass, store, _get_coordinator(hass), msg["schedule_entity_id"])
+    hidden = await dismiss_schedule_suggestions(
+        hass, store, _get_coordinator(hass), msg["schedule_entity_id"], msg.get("suggestion")
+    )
     connection.send_result(msg["id"], {"dismissed": hidden})
 
 

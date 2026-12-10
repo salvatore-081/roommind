@@ -41,6 +41,7 @@ import {
   type BlockPreheat,
   type ScheduleBlock,
   type Week,
+  WEEKDAYS,
   parseTime,
 } from "../../utils/schedule-week";
 import {
@@ -56,6 +57,7 @@ import {
 } from "../../utils/schedule-api";
 import type { BlockLook, RsWeekGrid } from "./rs-week-grid";
 import {
+  applySuggestion,
   applyToDay,
   fetchSuggestions,
   savesHeating,
@@ -226,6 +228,37 @@ export class RsScheduleEditor extends LitElement {
       .suggestions ul {
         margin: 0;
         padding-left: var(--rs-space-4);
+      }
+
+      .suggestions-title {
+        font-weight: 500;
+      }
+
+      .suggestions-detail {
+        font-size: var(--rs-font-sm);
+        color: var(--secondary-text-color);
+      }
+
+      .suggestions ul.suggestions-list {
+        list-style: none;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .suggestions-list li {
+        display: flex;
+        align-items: center;
+        gap: var(--rs-space-2);
+        padding: var(--rs-space-2) 0;
+        border-top: 1px solid var(--divider-color);
+      }
+
+      .suggestion-text {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-width: 0;
       }
 
       .suggestions-legend {
@@ -1069,36 +1102,76 @@ export class RsScheduleEditor extends LitElement {
           size="small"
           appearance="plain"
           ?disabled=${this._busy}
-          @click=${this._dismissSuggestions}
+          @click=${() => this._dismissSuggestions()}
           >${localize("suggestions.dismiss", l)}</ha-button
         >`
       : nothing;
+    const one = pending.length === 1;
+    const showText = localize(
+      this._showSuggestions
+        ? "suggestions.close_days"
+        : editable
+          ? "suggestions.choose_days"
+          : "suggestions.show",
+      l,
+    );
     const common = pending.length
       ? html`<div class="notice suggestions" role="status">
           <ha-icon icon="mdi:lightbulb-on-outline"></ha-icon>
           <div class="suggestions-body">
-            <span
-              >${localize(
-                `suggestions.${shared && withSensors.length > 1 ? "banner_shared" : "banner"}${
-                  pending.length === 1 ? "_one" : ""
-                }` as TranslationKey,
-                l,
-                { count: pending.length, room: names(withSensors) },
-              )}
-              ${
-                data.without_sensors.length
-                  ? localize("suggestions.without_sensors", l, {
+            ${
+              one
+                ? html`<span class="suggestions-title">${this._suggestionAction(pending[0])}</span>
+                    <span class="suggestions-detail">${this._suggestionDetail(pending[0])}</span>`
+                : html`<span class="suggestions-title"
+                      >${localize(
+                        `suggestions.${shared && withSensors.length > 1 ? "banner_shared" : "banner"}` as TranslationKey,
+                        l,
+                        { count: pending.length, room: names(withSensors) },
+                      )}</span
+                    >
+                    <ul class="suggestions-list">
+                      ${pending.map(
+                        (s) =>
+                          html`<li>
+                            <div class="suggestion-text">
+                              <span>${this._suggestionAction(s)}</span>
+                              <span class="suggestions-detail">${this._suggestionDetail(s)}</span>
+                            </div>
+                            ${
+                              editable
+                                ? html`<ha-button
+                                      size="small"
+                                      appearance="plain"
+                                      ?disabled=${this._busy}
+                                      @click=${() => this._applySuggestionList([s])}
+                                      >${localize("suggestions.apply_one", l)}</ha-button
+                                    >
+                                    <rs-icon-button
+                                      size="sm"
+                                      icon="mdi:close"
+                                      .label=${localize("suggestions.dismiss_one", l)}
+                                      ?disabled=${this._busy}
+                                      @click=${() => this._dismissSuggestions(s)}
+                                    ></rs-icon-button>`
+                                : nothing
+                            }
+                          </li>`,
+                      )}
+                    </ul>`
+            }
+            ${
+              data.without_sensors.length
+                ? html`<span class="suggestions-detail"
+                    >${localize("suggestions.without_sensors", l, {
                       rooms: names(data.without_sensors),
-                    })
-                  : nothing
-              }</span
-            >
+                    })}</span
+                  >`
+                : nothing
+            }
             ${
               this._showSuggestions
-                ? html`<ul>
-                      ${pending.map((s) => html`<li>${this._suggestionText(s)}</li>`)}
-                    </ul>
-                    <div class="suggestions-legend" aria-hidden="true">
+                ? html`<div class="suggestions-legend" aria-hidden="true">
                       ${
                         pending.some((s) => savesHeating(s))
                           ? html`<span
@@ -1124,16 +1197,37 @@ export class RsScheduleEditor extends LitElement {
                 : nothing
             }
             <div class="suggestions-actions">
+              ${
+                editable
+                  ? html`<ha-button
+                      size="small"
+                      appearance="accent"
+                      ?disabled=${this._busy}
+                      @click=${() => this._applySuggestionList(pending)}
+                      >${localize(
+                        one ? "suggestions.apply_all_days" : "suggestions.apply_all",
+                        l,
+                      )}</ha-button
+                    >`
+                  : nothing
+              }
               <ha-button
                 size="small"
-                appearance=${this._showSuggestions ? "plain" : "accent"}
+                appearance="plain"
                 @click=${() => (this._showSuggestions = !this._showSuggestions)}
-                >${localize(
-                  this._showSuggestions ? "suggestions.hide" : "suggestions.show",
-                  l,
-                )}</ha-button
+                >${showText}</ha-button
               >
-              ${dismiss}
+              ${
+                editable
+                  ? html`<ha-button
+                      size="small"
+                      appearance="plain"
+                      ?disabled=${this._busy}
+                      @click=${() => this._dismissSuggestions()}
+                      >${localize(one ? "suggestions.dismiss" : "suggestions.dismiss_all", l)}</ha-button
+                    >`
+                  : nothing
+              }
             </div>
           </div>
         </div>`
@@ -1150,7 +1244,9 @@ export class RsScheduleEditor extends LitElement {
               })}</span
             >
             <ul>
-              ${room.suggestions.map((s) => html`<li>${this._suggestionText(s)}</li>`)}
+              ${room.suggestions.map(
+                (s) => html`<li>${this._suggestionAction(s)} · ${this._suggestionDetail(s)}</li>`,
+              )}
             </ul>
             <div class="suggestions-actions">
               ${
@@ -1212,18 +1308,41 @@ export class RsScheduleEditor extends LitElement {
     }
   }
 
-  /** "Mon–Fri: shorten the block to 21:30 (it now ends at 22:00) · in use on 1 of 14 days · 2.5 h less a week". */
-  private _suggestionText(s: ScheduleSuggestion): string {
+  /** "Shorten the block to 21:30 (it now ends at 22:00)". */
+  private _suggestionAction(s: ScheduleSuggestion): string {
     const l = this.hass.language;
-    const days = weekdaysText(s.weekdays, l, localize("suggestions.every_day", l));
     const times = { from: hm(parseTime(s.from)), to: hm(parseTime(s.to)) };
+    const text = localize(SUGGESTION_TEXT[s.kind], l, times);
+    return text.charAt(0).toLocaleUpperCase(l) + text.slice(1);
+  }
+
+  /** "Mon–Fri · in use on 1 of 14 days · 2.5 h less a week". */
+  private _suggestionDetail(s: ScheduleSuggestion): string {
+    const l = this.hass.language;
+    const used = Math.round(s.share * s.days);
     return [
-      `${days}: ${localize(SUGGESTION_TEXT[s.kind], l, times)}`,
-      localize("suggestions.evidence", l, { used: Math.round(s.share * s.days), days: s.days }),
+      weekdaysText(s.weekdays, l, localize("suggestions.every_day", l)),
+      localize(used === 1 ? "suggestions.evidence_one" : "suggestions.evidence", l, {
+        used,
+        days: s.days,
+      }),
       localize(savesHeating(s) ? "suggestions.effect_less" : "suggestions.effect_more", l, {
         time: formatHours(Math.abs(s.minutes_per_week) / 60, l),
       }),
     ].join(" · ");
+  }
+
+  /** Applies suggestions on all their weekdays at once, with one undo. */
+  private _applySuggestionList(list: ScheduleSuggestion[]) {
+    const days = [...new Set(list.flatMap((s) => s.weekdays.map((d) => WEEKDAYS.indexOf(d))))];
+    this._withUndo(
+      localize(
+        list.length === 1 ? "suggestions.applied_one" : "suggestions.applied_all",
+        this.hass.language,
+      ),
+      list.reduce((week, s) => applySuggestion(week, s), this._week),
+      days,
+    );
   }
 
   private _applySuggestions(day: number) {
@@ -1236,19 +1355,30 @@ export class RsScheduleEditor extends LitElement {
     );
   }
 
-  private _dismissSuggestions = async () => {
+  /** Hides the current suggestions of the schedule, or only the one given. */
+  private async _dismissSuggestions(only?: ScheduleSuggestion) {
     const l = this.hass.language;
     try {
       await this.hass.callWS({
         type: "roommind/schedule_suggestions/dismiss",
         schedule_entity_id: this.entityId,
+        ...(only
+          ? {
+              suggestion: {
+                kind: only.kind,
+                weekdays: only.weekdays,
+                from: only.from,
+                to: only.to,
+              },
+            }
+          : {}),
       });
-      this._toast(localize("suggestions.dismissed", l));
+      this._toast(localize(only ? "suggestions.dismissed_one" : "suggestions.dismissed", l));
     } catch {
       this._toast(localize("suggestions.failed", l));
     }
     await this._loadSuggestions();
-  };
+  }
 
   /** One helper for room temperature in some rooms and for covers in others. */
   private _renderMixedNotice() {

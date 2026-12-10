@@ -8,14 +8,29 @@ listed on its own (``per_room``), to be given a copy of the schedule.
 from __future__ import annotations
 
 import time
-from datetime import date, datetime
+from collections.abc import Callable
+from datetime import date, datetime, timedelta
+from functools import partial
+from statistics import median
 from typing import TYPE_CHECKING
 
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from ..utils.schedule_utils import read_schedule_blocks
-from .schedule_advisor import LOOKBACK_DAYS, MIN_DAYS, suggest_from_days, usage_days
+from ..const import DEFAULT_COMFORT_HEAT
+from ..control.mpc_controller import is_mpc_active
+from ..control.thermal_model import RCModel, RoomModelManager
+from ..utils.schedule_utils import read_schedule_blocks, sanitize_block_temp
+from ..utils.temp_utils import ha_temp_to_celsius
+from .schedule_advisor import (
+    COAST_DROP_K,
+    LOOKBACK_DAYS,
+    MAX_COAST_MINUTES,
+    MIN_DAYS,
+    CoastMinutes,
+    suggest_from_days,
+    usage_days,
+)
 
 if TYPE_CHECKING:
     from ..coordinator import RoomMindCoordinator
@@ -30,6 +45,11 @@ ALIASES_KEY = "schedule_history_aliases"
 
 _IDENTITY = ("kind", "weekdays", "from", "to")
 
+# Outdoor temperature for the inertia: the median at that time of day over these last days
+OUTDOOR_DAYS = 14
+OUTDOOR_WINDOW_MIN = 30
+COAST_STEP_MIN = 5
+
 
 def _to_local(ts: float) -> datetime:
     local: datetime = dt_util.as_local(dt_util.utc_from_timestamp(ts))
@@ -39,6 +59,97 @@ def _to_local(ts: float) -> datetime:
 def _same(a: list[dict], b: list[dict]) -> bool:
     """Two suggestion lists ask for the same changes."""
     return [[s[k] for k in _IDENTITY] for s in a] == [[s[k] for k in _IDENTITY] for s in b]
+
+
+def minutes_to_cool(model: RCModel, start: float, outdoor: float) -> int:
+    """Minutes a room takes, without heating, to fall COAST_DROP_K below ``start``.
+
+    At most MAX_COAST_MINUTES. Without the occupancy gain: learned as a steady source, it would
+    keep a bathroom warm after a shower, when the air in fact cools fastest.
+    """
+    temp = start
+    for minutes in range(COAST_STEP_MIN, MAX_COAST_MINUTES + 1, COAST_STEP_MIN):
+        temp = model.predict(temp, outdoor, 0.0, COAST_STEP_MIN)
+        if temp < start - COAST_DROP_K:
+            return minutes - COAST_STEP_MIN
+    return MAX_COAST_MINUTES
+
+
+def typical_outdoor(rows: list[dict], minute: int, today: date) -> float | None:
+    """Median outdoor temperature of the history around ``minute`` of the day, last OUTDOOR_DAYS days."""
+    first = today - timedelta(days=OUTDOOR_DAYS)
+    values = []
+    for row in rows:
+        try:
+            ts = float(row["timestamp"])
+            outdoor = float(row.get("outdoor_temp", ""))
+        except (KeyError, TypeError, ValueError):
+            continue
+        local = _to_local(ts)
+        if not first <= local.date() < today:
+            continue
+        distance = abs(local.hour * 60 + local.minute - minute)
+        if min(distance, 1440 - distance) <= OUTDOOR_WINDOW_MIN:
+            values.append(outdoor)
+    return median(values) if values else None
+
+
+def _block_temp(blocks: dict, weekday: str, minute: int, convert: Callable[[float], float]) -> float | None:
+    """Temperature of the last block of ``weekday`` that starts before ``minute``."""
+    found = None
+    for block in blocks.get(weekday, []):
+        raw = str(block.get("from", "00:00:00")).split(":")
+        if int(raw[0]) * 60 + int(raw[1]) < minute:
+            found = block
+    if found is None:
+        return None
+    data = found.get("data") or {}
+    raw_temp = data.get("heat_temperature", data.get("temperature"))
+    return None if raw_temp is None else sanitize_block_temp(raw_temp, convert)
+
+
+def _coast(
+    hass: HomeAssistant,
+    coordinator: RoomMindCoordinator | None,
+    settings: dict,
+    rooms: dict[str, dict],
+    area_ids: list[str],
+    blocks: dict,
+    rows_cache: dict[str, list[dict]],
+    today: date,
+) -> CoastMinutes | None:
+    """How long the rooms of a schedule stay warm after a block ends, from their learned models.
+
+    Only when every room has occupancy history and a model ready for predictive control;
+    the room that cools fastest decides. None otherwise.
+    """
+    manager = getattr(coordinator, "_model_manager", None)
+    if not isinstance(manager, RoomModelManager) or not area_ids:
+        return None
+    outdoor_now = getattr(coordinator, "outdoor_temp_effective", None)
+    if not isinstance(outdoor_now, int | float):
+        return None
+    for area_id in area_ids:
+        comfort = float(rooms[area_id].get("comfort_heat", DEFAULT_COMFORT_HEAT))
+        if area_id not in rows_cache or not is_mpc_active(
+            manager, area_id, True, False, comfort, float(outdoor_now), settings=settings
+        ):
+            return None
+    convert = partial(ha_temp_to_celsius, hass)
+
+    def coast(weekday: str, minute: int) -> int:
+        lasting = []
+        for area_id in area_ids:
+            start = _block_temp(blocks, weekday, minute, convert)
+            if start is None:
+                start = float(rooms[area_id].get("comfort_heat", DEFAULT_COMFORT_HEAT))
+            outdoor = typical_outdoor(rows_cache[area_id], minute, today)
+            if outdoor is None:
+                return 0
+            lasting.append(minutes_to_cool(manager.get_model(area_id), start, outdoor))
+        return min(lasting)
+
+    return coast
 
 
 def is_dismissed(dismissed: list[dict], area_id: str, suggestion: dict) -> bool:
@@ -121,14 +232,15 @@ async def schedule_suggestions(
         if days is not None:
             days_by_room[area_id] = days
 
-    def suggest(days: list[dict]) -> list[dict]:
-        return [s.as_dict() for s in suggest_from_days(days, blocks)]
+    def suggest(days: list[dict], coast: CoastMinutes | None) -> list[dict]:
+        return [s.as_dict() for s in suggest_from_days(days, blocks, coast)]
 
-    common = suggest(list(days_by_room.values())) if days_by_room else []
+    common_coast = _coast(hass, coordinator, settings, rooms, area_ids, blocks, cache, today)
+    common = suggest(list(days_by_room.values()), common_coast) if days_by_room else []
     per_room: list[dict] = []
     if len(days_by_room) > 1:
         for area_id, days in days_by_room.items():
-            own = suggest([days])
+            own = suggest([days], _coast(hass, coordinator, settings, rooms, [area_id], blocks, cache, today))
             if own and not _same(own, common):
                 per_room.append({"area_id": area_id, "suggestions": own})
 

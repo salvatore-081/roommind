@@ -170,10 +170,13 @@ async def dismiss_schedule_suggestions(
     store: RoomMindStore,
     coordinator: RoomMindCoordinator | None,
     schedule_entity_id: str,
+    only: dict | None = None,
 ) -> int:
     """Hide what is suggested for a schedule right now, shared and per room.
 
-    Returns how many suggestions were hidden. They stay hidden; new ones show up.
+    ``only``: one suggestion to hide (its kind, weekdays, from, to, and ``area_id`` for a
+    room's own; none for the shared part), the others stay. Returns how many suggestions
+    were hidden. They stay hidden; new ones show up.
     """
     rooms = store.get_rooms()
     settings = store.get_settings()
@@ -184,6 +187,9 @@ async def dismiss_schedule_suggestions(
     now = time.time()
     current = [("", s) for s in found["common"]]
     current += [(entry["area_id"], s) for entry in found["per_room"] for s in entry["suggestions"]]
+    if only is not None:
+        wanted = (only.get("area_id", ""), *(only.get(k) for k in _IDENTITY))
+        current = [(a, s) for a, s in current if (a, *(s[k] for k in _IDENTITY)) == wanted]
     if not current:
         return 0
     entries = [{"area_id": area_id, **{k: s[k] for k in _IDENTITY}, "at": now} for area_id, s in current]

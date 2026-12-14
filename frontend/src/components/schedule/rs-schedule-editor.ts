@@ -44,7 +44,7 @@ import {
   WEEKDAYS,
   parseTime,
 } from "../../utils/schedule-week";
-import { timeLocale } from "../../utils/time-format";
+import { formatMinuteOfDay, timeLocale } from "../../utils/time-format";
 import {
   createSchedule,
   deleteSchedule,
@@ -923,6 +923,10 @@ export class RsScheduleEditor extends LitElement {
   }
 
   /** Text of a block's temperature: "Komfort", "21–24 °C" (long) or "21–24°" (short). */
+  private _time(minutes: number): string {
+    return formatMinuteOfDay(minutes, timeLocale(this.hass));
+  }
+
   private _range(block: ScheduleBlock): string {
     return timeRange(block.start, block.end, timeLocale(this.hass));
   }
@@ -1325,7 +1329,7 @@ export class RsScheduleEditor extends LitElement {
   /** "Shorten the block to 21:30 (it now ends at 22:00)". */
   private _suggestionAction(s: ScheduleSuggestion): string {
     const l = this.hass.language;
-    const times = { from: hm(parseTime(s.from)), to: hm(parseTime(s.to)) };
+    const times = { from: this._time(parseTime(s.from)), to: this._time(parseTime(s.to)) };
     const text = localize(SUGGESTION_TEXT[s.kind], l, times);
     return text.charAt(0).toLocaleUpperCase(l) + text.slice(1);
   }
@@ -1337,7 +1341,7 @@ export class RsScheduleEditor extends LitElement {
     return [
       weekdaysText(s.weekdays, l, localize("suggestions.every_day", l)),
       s.warm_until
-        ? localize("suggestions.warm_until", l, { until: hm(parseTime(s.warm_until)) })
+        ? localize("suggestions.warm_until", l, { until: this._time(parseTime(s.warm_until)) })
         : localize(used === 1 ? "suggestions.evidence_one" : "suggestions.evidence", l, {
             used,
             days: s.days,
@@ -1671,8 +1675,8 @@ export class RsScheduleEditor extends LitElement {
               .heading=${changes
                 .map((c) =>
                   localize(c.add ? "suggestions.change_add" : "suggestions.change_remove", l, {
-                    from: hm(c.start),
-                    to: hm(c.end),
+                    from: this._time(c.start),
+                    to: this._time(c.end),
                   }),
                 )
                 .join(", ")}

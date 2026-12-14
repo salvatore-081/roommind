@@ -265,6 +265,8 @@ def _with_inertia(
     suggestions: list[Suggestion],
     make: Callable[[str, int, int], Suggestion],
     coast: CoastMinutes,
+    used: list[bool],
+    known: list[bool],
 ) -> list[Suggestion]:
     """Moves the end of every block earlier by the time the room stays warm without heating.
 
@@ -272,6 +274,13 @@ def _with_inertia(
     suggests) becomes that minus ``coast``, in whole slots, never leaving less than
     MIN_PIECE_SLOTS of the block. A block that goes on past midnight into the next day's has
     no end here, unless its start at midnight is moved too.
+
+    The room's use goes on past that end through the unheated slots that follow and are in
+    ``used`` (in use, though not enough to suggest heating them): otherwise, once a suggestion
+    is applied, the end it leaves would look like the end of the room's use and move earlier
+    again at every analysis. An end whose last slot has too few days to tell whether the room
+    is used there stays where it is: without data the block's own end says nothing about the
+    room's use.
     """
     out = list(suggestions)
     for start, end in _runs(list(heated)):
@@ -298,6 +307,11 @@ def _with_inertia(
             if own.kind == KIND_EXTEND_END
             else own.start_min // SLOT_MINUTES
         )
+        if used_until >= end:
+            while used_until < SLOTS_PER_DAY and not heated[used_until] and used[used_until]:
+                used_until += 1
+        if not known[used_until - 1]:
+            continue
         lead = min(coast(weekdays[0], used_until * SLOT_MINUTES), MAX_COAST_MINUTES) // SLOT_MINUTES
         first_kept = next(
             (s for s in out if s.kind == KIND_SHORTEN_START and s.start_min == start * SLOT_MINUTES), None
@@ -344,6 +358,8 @@ def _suggest_for_group(
     shares: list[float | None] = []
     drop: list[bool] = []
     add: list[bool] = []
+    used: list[bool] = []
+    enough: list[bool] = []
     for s in range(SLOTS_PER_DAY):
         known = []
         for days in rooms:
@@ -354,6 +370,9 @@ def _suggest_for_group(
         room_shares = [share for _, share in known]
         drop.append(heated[s] and bool(known) and max(room_shares) < DROP_BELOW_SHARE)
         add.append(not heated[s] and bool(known) and min(room_shares) >= ADD_FROM_SHARE)
+        # In use as much as a heated slot that is kept: by at least one room
+        used.append(bool(known) and max(room_shares) >= DROP_BELOW_SHARE)
+        enough.append(bool(known))
         # The room that agrees least: the fullest one for a removal, the emptiest for an addition
         shares.append(None if not known else max(room_shares) if heated[s] else min(room_shares))
 
@@ -389,7 +408,7 @@ def _suggest_for_group(
         kind = KIND_EXTEND_END if after_block else KIND_EXTEND_START if before_block else KIND_ADD_BLOCK
         out.append(make(kind, start, end))
     if coast is not None:
-        out = _with_inertia(weekdays, heated, out, make, coast)
+        out = _with_inertia(weekdays, heated, out, make, coast, used, enough)
     return sorted(out, key=lambda s: s.start_min)
 
 

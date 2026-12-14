@@ -345,6 +345,45 @@ def test_inertia_moves_a_shortened_end_further():
     )
 
 
+def test_inertia_does_not_move_an_applied_end_again():
+    """Used until 22:00 one day in two: once the end moves to 21:30, the half-used time after it
+    is still the room's use, and the next analysis leaves the block as it is."""
+    late = _used_days(("09:00", "22:00"))
+    early = _used_days(("09:00", "21:00"))
+    days = {d: (late if i % 2 else early)[d] for i, d in enumerate(late)}
+    (s,) = suggest_from_days([days], _week(("09:00", "22:00")), _coast(30))
+    assert (s.kind, s.start_min, s.end_min, s.warm_until_min) == (
+        KIND_SHORTEN_END,
+        _clock("21:30"),
+        _clock("22:00"),
+        _clock("22:00"),
+    )
+    assert suggest_from_days([days], _week(("09:00", "21:30")), _coast(30)) == []
+
+
+def test_inertia_counts_half_used_time_after_an_extension():
+    """Used until 22:00 always and until 23:00 one day in two: heat until 22:30 at most."""
+    late = _used_days(("09:00", "23:00"))
+    early = _used_days(("09:00", "22:00"))
+    days = {d: (late if i % 2 else early)[d] for i, d in enumerate(late)}
+    (s,) = suggest_from_days([days], _week(("09:00", "21:00")), _coast(30))
+    assert (s.kind, s.start_min, s.end_min, s.warm_until_min) == (
+        KIND_EXTEND_END,
+        _clock("21:00"),
+        _clock("22:30"),
+        _clock("23:00"),
+    )
+    assert suggest_from_days([days], _week(("09:00", "22:30")), _coast(30)) == []
+
+
+def test_inertia_leaves_an_end_without_enough_days_where_it_is():
+    """Too few days around 22:00 to tell whether the room is used: the end does not move."""
+    days = _used_days(("09:00", "22:00"))
+    for day in list(days)[: len(days) - MIN_DAYS + 1]:
+        days[day][_clock("21:45") // SLOT_MINUTES] = None
+    assert suggest_from_days([days], _week(("09:00", "22:00")), _coast(30)) == []
+
+
 def test_inertia_leaves_at_least_an_hour_of_the_block():
     days = _used_days(("20:00", "21:00"))
     assert suggest_from_days([days], _week(("20:00", "21:00")), _coast(120)) == []
